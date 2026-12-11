@@ -2974,6 +2974,7 @@ dependencies = [
  "chrono",
  "dirs 6.0.0",
  "dunce",
+ "objc2-foundation",
  "reqwest",
  "serde",
  "serde_json",

@@ -39,7 +39,9 @@
 
 ## 下载与使用
 
-适用于 **Windows**，提供安装版和免安装版。两个版本均无需安装 Node.js 或 Rust。
+**macOS** 可按下方「开发与打包」从源码构建。打开生成的 DMG，将「Skill 管理」拖入「应用程序」。在应用内按 `⌘F` 搜索技能。
+
+**Windows** 提供安装版和免安装版。两个版本均无需安装 Node.js 或 Rust。
 
 1. 前往 [Releases](https://github.com/churjan/skills-manager/releases)，在 **Assets（附件）** 中选择 `*-setup.exe` 安装包或 `skills-manager.exe` 免安装版。
 2. 运行安装包后从开始菜单打开「Skill 管理」，或将免安装版放到固定目录后双击打开。应用会自动扫描本机已安装的技能。
@@ -64,18 +66,21 @@
 
 ## 注意事项
 
-- 运行需要 WebView2 Runtime，多数 Windows 电脑已自带。
+- Windows 运行需要 WebView2 Runtime，多数 Windows 电脑已自带。
 - 客户端默认跟随系统代理设置，无需单独配置代理。
 - 生成中文介绍时会将技能正文发送给所选模型服务商，调用费用按服务商规则计算。
 
 <details>
 <summary>开发与打包</summary>
 
-需要 Node.js 和 npm、Rust MSVC 工具链、Visual Studio Build Tools（含 C++ 桌面开发和 Windows SDK），以及 WebView2 Runtime。
+两个平台都需要 Node.js 和 npm。
+
+- macOS 需要 Rust 稳定版和 Xcode Command Line Tools（可用 `xcode-select --install` 安装）。
+- Windows 需要 Rust MSVC 工具链、Visual Studio Build Tools（含 C++ 桌面开发和 Windows SDK），以及 WebView2 Runtime。
 
 在仓库根目录执行：
 
-```powershell
+```sh
 npm ci
 npm run desktop
 ```
@@ -85,8 +90,9 @@ npm run desktop
 | `npm run build` | 检查 TypeScript 并构建前端 |
 | `npm test` | 运行单元测试 |
 | `cargo test --locked --manifest-path src-tauri/Cargo.toml` | 运行后端测试 |
-| `npm run tauri -- build` | 构建 Windows 安装版和免安装版 |
+| `npm run tauri -- build` | 按当前平台构建桌面应用和安装包 |
 
+- macOS 应用位于 `src-tauri/target/release/bundle/macos/`，磁盘映像位于 `src-tauri/target/release/bundle/dmg/`。默认构建当前 Mac 的架构。
 - Windows 安装包位于 `src-tauri/target/release/bundle/nsis/`，文件名以 `-setup.exe` 结尾。
 - Windows 免安装版位于 `src-tauri/target/release/skills-manager.exe`。
 

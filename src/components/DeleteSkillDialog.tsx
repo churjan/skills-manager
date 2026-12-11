@@ -87,8 +87,8 @@ export function DeleteSkillDialog({
           <DialogTitle className="pr-8 text-lg leading-6">删除 {skillName}</DialogTitle>
           <DialogDescription className="text-[13px] leading-5 text-muted-foreground">
             {hasLinks
-              ? "实际目录将移入 Windows 回收站（可随时还原），关联软链接将直接移除。"
-              : "实际目录将移入 Windows 回收站，可随时从回收站还原。"}
+              ? "实际目录将移入 系统回收站（可随时还原），关联软链接将直接移除。"
+              : "实际目录将移入 系统回收站，可随时从回收站还原。"}
           </DialogDescription>
         </DialogHeader>
         <div className="max-h-[55dvh] space-y-3 overflow-y-auto px-6 pb-5">

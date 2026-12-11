@@ -1,4 +1,4 @@
-#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+#![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 
 mod ai;
 mod delete;
@@ -8,7 +8,7 @@ mod repository;
 mod repository_search;
 
 use inventory::{scan, Inventory};
-use std::{collections::HashMap, env, path::PathBuf, process::Command, sync::Mutex};
+use std::{collections::HashMap, path::PathBuf, process::Command, sync::Mutex};
 use tauri::{AppHandle, Manager};
 
 #[derive(Default)]
@@ -63,26 +63,71 @@ async fn open_directory(directory: PathBuf, app: AppHandle) -> Result<(), String
     if target != expected || !target.is_dir() {
         return Err("目录已变更，请刷新".into());
     }
-    open_with_explorer(target)
+    open_in_default_app(target)
 }
 
 #[tauri::command]
-fn open_github_repository(url: String) -> Result<(), String> {
+async fn open_github_repository(url: String) -> Result<(), String> {
     if repository::github_url(&url).as_deref() != Some(url.as_str()) {
         return Err("无效的 GitHub 仓库地址".into());
     }
-    open_with_explorer(&url)
+    open_in_default_app(&url)
 }
 
 /// Open a file path or validated address in the default handler.
-fn open_with_explorer(arg: impl AsRef<std::ffi::OsStr>) -> Result<(), String> {
-    let explorer =
-        PathBuf::from(env::var_os("SystemRoot").ok_or("找不到 Windows 目录")?).join("explorer.exe");
-    Command::new(explorer)
+#[cfg(target_os = "macos")]
+fn open_in_default_app(arg: impl AsRef<std::ffi::OsStr>) -> Result<(), String> {
+    let output = Command::new("/usr/bin/open")
+        .arg(arg)
+        .output()
+        .map_err(|error| error.to_string())?;
+    if output.status.success() {
+        return Ok(());
+    }
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    let message = stderr.trim();
+    if message.is_empty() {
+        Err(format!("系统 open 命令失败（{}）", output.status))
+    } else {
+        Err(message.to_owned())
+    }
+}
+
+#[cfg(not(target_os = "macos"))]
+fn open_in_default_app(arg: impl AsRef<std::ffi::OsStr>) -> Result<(), String> {
+    #[cfg(windows)]
+    let opener =
+        PathBuf::from(std::env::var_os("SystemRoot").ok_or("找不到 Windows 目录")?).join("explorer.exe");
+    #[cfg(not(windows))]
+    let opener = "xdg-open";
+    Command::new(opener)
         .arg(arg)
         .spawn()
         .map_err(|e| e.to_string())?;
     Ok(())
+}
+
+#[cfg(test)]
+#[cfg(target_os = "macos")]
+#[test]
+fn open_reports_missing_path() {
+    let fixture = tempfile::tempdir().unwrap();
+    let error = open_in_default_app(fixture.path().join("missing-skill")).unwrap_err();
+    assert!(!error.is_empty());
+}
+
+#[cfg(test)]
+fn link_test_directory(link: &std::path::Path, target: &std::path::Path) {
+    #[cfg(unix)]
+    std::os::unix::fs::symlink(target, link).unwrap();
+    #[cfg(windows)]
+    assert!(Command::new("cmd.exe")
+        .args(["/d", "/c", "mklink", "/J"])
+        .arg(link)
+        .arg(target)
+        .status()
+        .unwrap()
+        .success());
 }
 
 fn main() {

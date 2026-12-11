@@ -227,7 +227,7 @@ export function App() {
     }
     setError("")
     try {
-      if (!isTauri()) throw new Error("请在 Windows 客户端中打开以扫描本机目录。")
+      if (!isTauri()) throw new Error("请在 桌面客户端中打开以扫描本机目录。")
       const next = await invoke<Inventory>("scan_skills")
       if (!next.errors.length) retainRepositoryLookups(new Set(next.skills.map(skill => skill.digest)))
       setReport(next)
@@ -271,7 +271,7 @@ export function App() {
     void refresh()
     const onKey = (event: KeyboardEvent) => {
       if (document.querySelector('[role="dialog"]')) return
-      if (event.ctrlKey && event.key.toLowerCase() === "f") {
+      if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "f") {
         event.preventDefault()
         search.current?.focus()
       }
@@ -414,7 +414,7 @@ export function App() {
     }
     setUpdateNotice({
       tone: "success",
-      message: `已将 ${skillName} 移入 Windows 回收站${result.removedLinks > 0 ? `，并移除 ${result.removedLinks} 个软链接` : ""}`,
+      message: `已将 ${skillName} 移入 系统回收站${result.removedLinks > 0 ? `，并移除 ${result.removedLinks} 个软链接` : ""}`,
     })
     await refresh(false)
   }
@@ -488,7 +488,7 @@ export function App() {
               ref={search}
               type="search"
               aria-label="搜索技能名称、介绍、路径或目录"
-              title="搜索技能名称、介绍、路径或目录 (Ctrl+F)"
+              title="搜索技能名称、介绍、路径或目录 (Ctrl+F / ⌘F)"
               placeholder="搜索技能"
               value={query}
               onChange={event => setQuery(event.target.value)}

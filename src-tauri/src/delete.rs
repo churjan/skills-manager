@@ -25,8 +25,7 @@ pub struct DeleteReport {
 fn is_strict_child(path: &Path, root: &Path) -> bool {
     let p = path_key(path);
     let r = path_key(root);
-    let prefix = format!("{}\\", r.trim_end_matches('\\'));
-    p.len() > prefix.len() && p.starts_with(&prefix)
+    p != r && p.starts_with(&r)
 }
 
 fn remove_link_only(link: &Path, expected_target: &Path) -> Result<(), String> {
@@ -134,9 +133,19 @@ fn move_to_recycle_bin(path: &Path) -> Result<(), String> {
     Ok(())
 }
 
-#[cfg(not(windows))]
+#[cfg(target_os = "macos")]
+fn move_to_recycle_bin(path: &Path) -> Result<(), String> {
+    use objc2_foundation::{NSFileManager, NSURL};
+
+    let url = NSURL::from_directory_path(path).ok_or("无法定位待删除目录")?;
+    NSFileManager::defaultManager()
+        .trashItemAtURL_resultingItemURL_error(&url, None)
+        .map_err(|error| format!("移入废纸篓失败：{error}"))
+}
+
+#[cfg(not(any(windows, target_os = "macos")))]
 fn move_to_recycle_bin(_path: &Path) -> Result<(), String> {
-    Err("仅支持在 Windows 上移入回收站".into())
+    Err("当前平台不支持移入回收站".into())
 }
 
 fn walk_warnings(dir: &Path, depth: usize, has_git: &mut bool, has_env: &mut bool) {
@@ -269,9 +278,19 @@ fn delete_skill_targets(
             return Err("不允许删除扫描根目录".into());
         }
 
-        for (link_path, entry) in related.iter().filter(|(_, entry)| entry.linked) {
-            remove_link_only(link_path, &entry.target)?;
-            report.removed_links += 1;
+        // Record each link before recycling, while even relative and chained links resolve.
+        let mut links = Vec::new();
+        for (path, entry) in related.iter().filter(|(_, entry)| entry.linked) {
+            let destination = match fs::read_link(path) {
+                Ok(destination) => destination,
+                Err(error) if error.kind() == io::ErrorKind::NotFound => continue,
+                Err(error) => return Err(format!("无法确认软链接 {}：{error}", path.display())),
+            };
+            let resolved = dunce::canonicalize(path).map_err(|e| e.to_string())?;
+            if path_key(&resolved) != path_key(&entry.target) {
+                return Err("软链接指向已发生变化，请刷新后重试".into());
+            }
+            links.push((path, destination));
         }
 
         recycle(&canonical_target)?;
@@ -289,8 +308,25 @@ fn delete_skill_targets(
             let _ = repository::remove_lock_entry_in(home, data_dir, &name);
         }
 
+        let mut cleanup_errors = Vec::new();
+        for (path, destination) in links {
+            match fs::read_link(path) {
+                Ok(current) if current == destination => {
+                    match remove_link_only(path, &canonical_target) {
+                        Ok(()) => report.removed_links += 1,
+                        Err(error) => cleanup_errors.push(format!("{}：{error}", path.display())),
+                    }
+                }
+                Ok(_) => cleanup_errors.push(format!("{} 已改变指向，已保留", path.display())),
+                Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+                Err(error) => cleanup_errors.push(format!("{}：{error}", path.display())),
+            }
+        }
         for (path, _) in related {
             entries.remove(&path);
+        }
+        if !cleanup_errors.is_empty() {
+            return Err(format!("实际目录已移入回收站，部分链接未清理，请刷新并检查：{}", cleanup_errors.join("；")));
         }
     }
 
@@ -319,7 +355,6 @@ pub async fn delete_skill(targets: Vec<PathBuf>, app: AppHandle) -> Result<Delet
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::process::Command;
 
     #[test]
     fn collects_git_and_environment_warnings() {
@@ -336,9 +371,8 @@ mod tests {
         assert!(collect_delete_warnings(&clean).is_empty());
     }
 
-    #[cfg(windows)]
     #[test]
-    fn removes_junction_only_and_recycles_actual_dir_with_lock_cleanup() {
+    fn removes_link_only_and_recycles_actual_dir_with_lock_cleanup() {
         let temp = tempfile::tempdir().unwrap();
         let home = temp.path().join("home");
         let data_dir = temp.path().join("data");
@@ -363,13 +397,7 @@ mod tests {
         )
         .unwrap();
 
-        let made = Command::new("cmd.exe")
-            .args(["/d", "/c", "mklink", "/J"])
-            .arg(&link)
-            .arg(&actual)
-            .output()
-            .unwrap();
-        assert!(made.status.success());
+        crate::link_test_directory(&link, &actual);
 
         // Refuses to remove a real directory via remove_link_only.
         assert!(remove_link_only(&actual, &actual).is_err());
@@ -382,13 +410,7 @@ mod tests {
         assert!(actual.join("SKILL.md").exists());
 
         // Re-create junction and test full delete_skill_targets.
-        let remade = Command::new("cmd.exe")
-            .args(["/d", "/c", "mklink", "/J"])
-            .arg(&link)
-            .arg(&actual)
-            .output()
-            .unwrap();
-        assert!(remade.status.success());
+        crate::link_test_directory(&link, &actual);
 
         let mut entries = HashMap::from([
             (
@@ -410,6 +432,18 @@ mod tests {
                 },
             ),
         ]);
+        let failure = delete_skill_targets(
+            &mut entries,
+            std::slice::from_ref(&canonical_actual),
+            &home,
+            &data_dir,
+            |_| Err("模拟回收失败".into()),
+        );
+        assert_eq!(failure.unwrap_err(), "模拟回收失败");
+        assert_eq!(fs::read_to_string(link.join("SKILL.md")).unwrap(), "# Demo");
+        assert_eq!(dunce::canonicalize(&link).unwrap(), canonical_actual);
+        assert_eq!(entries.len(), 2);
+
         let report = delete_skill_targets(
             &mut entries,
             std::slice::from_ref(&canonical_actual),

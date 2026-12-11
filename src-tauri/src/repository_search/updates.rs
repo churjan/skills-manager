@@ -691,14 +691,14 @@ fn changes_url(skill: &repository::Tracked) -> Option<String> {
 
 /// Open the upstream history of an installed skill so its changes can be reviewed.
 #[tauri::command]
-pub fn open_skill_changes(name: String) -> Result<(), String> {
+pub async fn open_skill_changes(name: String) -> Result<(), String> {
     let home = dirs::home_dir().ok_or("无法定位用户目录")?;
     let url = repository::installed(&home)
         .remove(&name)
         .and_then(|entry| entry.tracked)
         .and_then(|skill| changes_url(&skill))
         .ok_or("找不到这个技能的上游记录")?;
-    crate::open_with_explorer(&url)
+    crate::open_in_default_app(&url)
 }
 
 #[cfg(test)]

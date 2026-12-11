@@ -63,8 +63,14 @@ pub struct Inventory {
     pub errors: Vec<String>,
 }
 
-pub(crate) fn path_key(path: &Path) -> String {
-    path.to_string_lossy().replace('/', "\\").to_lowercase()
+#[cfg(not(windows))]
+pub(crate) fn path_key(path: &Path) -> PathBuf {
+    path.to_owned()
+}
+
+#[cfg(windows)]
+pub(crate) fn path_key(path: &Path) -> PathBuf {
+    path.to_string_lossy().replace('/', "\\").to_lowercase().into()
 }
 
 fn excluded(path: &Path) -> bool {
@@ -141,7 +147,7 @@ impl Inventory {
         self.errors.push(format!("{}：{}", path.display(), error));
     }
 
-    fn visit(&mut self, path: &Path, root: &Path, label: &str, ancestors: &mut HashSet<String>) {
+    fn visit(&mut self, path: &Path, root: &Path, label: &str, ancestors: &mut HashSet<PathBuf>) {
         if excluded(path) {
             return;
         }
@@ -159,6 +165,13 @@ impl Inventory {
         let file = path.join("SKILL.md");
         match fs::metadata(&file) {
             Ok(metadata) if metadata.is_file() => {
+                let directory_metadata = match fs::symlink_metadata(path) {
+                    Ok(metadata) => metadata,
+                    Err(error) => {
+                        self.error(path, error);
+                        return;
+                    }
+                };
                 let ((name, description, body, meta), digest) = match read_document(&file) {
                     Ok(text) => {
                         let parsed = document(&text);
@@ -191,7 +204,7 @@ impl Inventory {
                 self.skills.push(Skill {
                     name,
                     directory: path.to_owned(),
-                    linked: path_key(path) != id,
+                    linked: directory_metadata.file_type().is_symlink(),
                     target,
                     root: root.to_owned(),
                     label: label.to_owned(),
@@ -203,8 +216,7 @@ impl Inventory {
                     lock_name: None,
                     // Use the discovered directory itself so each source (including
                     // junctions) has its own timestamp. Editing SKILL.md must not reset it.
-                    installed_at: fs::symlink_metadata(path).ok()
-                        .and_then(|metadata| metadata.created().ok())
+                    installed_at: directory_metadata.created().ok()
                         .and_then(|time| time.duration_since(std::time::UNIX_EPOCH).ok())
                         .map(|duration| duration.as_millis() as u64),
                     modified_at: metadata.modified().ok()
@@ -361,11 +373,10 @@ metadata:
         }
     }
 
-    #[cfg(windows)]
     #[test]
     fn distinct_entries_share_one_target_and_cycles_do_not_recurse() {
         let fixture = tempfile::tempdir().unwrap();
-        let home = fixture.path().join("home");
+        let home = dunce::canonicalize(fixture.path()).unwrap().join("home");
         let original = home.join(".agents").join("skills").join("pdf");
         let cursor = home.join(".cursor").join("skills");
         let alias = cursor.join("pdf");
@@ -385,18 +396,7 @@ metadata:
             .unwrap();
         }
         for (link, target) in [(&alias, &original), (&cursor.join("loop"), &cursor)] {
-            let made = std::process::Command::new("cmd.exe")
-                .args(["/d", "/c", "mklink", "/J"])
-                .arg(link)
-                .arg(target)
-                .output()
-                .unwrap();
-            assert!(
-                made.status.success(),
-                "mklink: {} {}",
-                String::from_utf8_lossy(&made.stdout),
-                String::from_utf8_lossy(&made.stderr)
-            );
+            crate::link_test_directory(link, target);
         }
         let report = scan(&home);
         let rows: Vec<_> = report
@@ -415,6 +415,25 @@ metadata:
             .skills
             .iter()
             .all(|s| !s.root.starts_with(&home)));
+    }
+
+    #[test]
+    fn skill_inside_linked_root_is_an_actual_directory() {
+        let fixture = tempfile::tempdir().unwrap();
+        let storage = fixture.path().join("storage");
+        let root = fixture.path().join("skills");
+        fs::create_dir_all(storage.join("pdf")).unwrap();
+        fs::write(storage.join("pdf/SKILL.md"), "# PDF").unwrap();
+        crate::link_test_directory(&root, &storage);
+
+        let mut inventory = Inventory::default();
+        inventory.visit(&root, &root, ".agents", &mut HashSet::new());
+        assert!(inventory.errors.is_empty());
+        assert_eq!(inventory.skills.len(), 1);
+        let skill = &inventory.skills[0];
+        assert!(!skill.linked);
+        assert_eq!(skill.directory, root.join("pdf"));
+        assert_eq!(skill.target, dunce::canonicalize(storage.join("pdf")).unwrap());
     }
 
     #[test]

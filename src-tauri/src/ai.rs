@@ -43,11 +43,19 @@ pub fn digest(text: &str) -> String {
     format!("{:x}", Sha256::digest(text.as_bytes()))
 }
 
+#[cfg(windows)]
 pub(crate) fn data_dir() -> Result<PathBuf, String> {
     std::env::var_os("LOCALAPPDATA")
         .filter(|p| Path::new(p).is_absolute())
         .map(|p| PathBuf::from(p).join("SkillsManager"))
         .ok_or_else(|| "无法定位 %LOCALAPPDATA%".to_owned())
+}
+
+#[cfg(not(windows))]
+pub(crate) fn data_dir() -> Result<PathBuf, String> {
+    dirs::data_local_dir()
+        .map(|dir| dir.join("SkillsManager"))
+        .ok_or_else(|| "无法定位应用数据目录".to_owned())
 }
 
 pub(crate) fn read_json<T: Default + DeserializeOwned>(

@@ -39,6 +39,8 @@ All screenshots use mock data. Skill descriptions and instructions are for demon
 
 ## Download and use
 
+On **macOS**, build from source using the instructions under “Development and build”. Open the generated DMG and drag “Skill 管理” to Applications. Press `⌘F` to search.
+
 Available for **Windows** as an installer and a portable executable. Both run without Node.js or Rust.
 
 1. Go to [Releases](https://github.com/churjan/skills-manager/releases) and choose the `*-setup.exe` installer or the portable `skills-manager.exe` from **Assets**.
@@ -64,18 +66,21 @@ Summaries are generated automatically and appear in the skill list and at the to
 
 ## Notes
 
-- WebView2 Runtime is required and is already available on most Windows PCs.
+- On Windows, WebView2 Runtime is required and is already available on most Windows PCs.
 - The app follows your system proxy settings; no separate proxy setup is needed.
 - Generating Chinese summaries sends skill content to your selected model provider. Usage charges depend on the provider's pricing.
 
 <details>
 <summary>Development and build</summary>
 
-Requirements: Node.js and npm, the Rust MSVC toolchain, Visual Studio Build Tools with Desktop development with C++ and the Windows SDK, and WebView2 Runtime.
+Both platforms require Node.js and npm.
+
+- macOS requires stable Rust and Xcode Command Line Tools (install with `xcode-select --install`).
+- Windows requires the Rust MSVC toolchain, Visual Studio Build Tools with Desktop development with C++ and the Windows SDK, and WebView2 Runtime.
 
 Run these commands from the repository root:
 
-```powershell
+```sh
 npm ci
 npm run desktop
 ```
@@ -85,8 +90,9 @@ npm run desktop
 | `npm run build` | Check TypeScript and build the frontend |
 | `npm test` | Run unit tests |
 | `cargo test --locked --manifest-path src-tauri/Cargo.toml` | Run backend tests |
-| `npm run tauri -- build` | Build the Windows installer and portable executable |
+| `npm run tauri -- build` | Build the desktop app and installer for the current platform |
 
+- On macOS, the app is written to `src-tauri/target/release/bundle/macos/` and the disk image to `src-tauri/target/release/bundle/dmg/`. The build targets the current Mac’s architecture by default.
 - The Windows installer is written to `src-tauri/target/release/bundle/nsis/` with a `-setup.exe` suffix.
 - The Windows portable executable is written to `src-tauri/target/release/skills-manager.exe`.
 
