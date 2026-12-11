@@ -1,0 +1,727 @@
+import { useCallback, useEffect, useMemo, useRef, useState } from "react"
+import { invoke, isTauri } from "@tauri-apps/api/core"
+import { ArrowDownAZ, ChevronRight, Clock, LayoutGrid, RefreshCw, Search, Settings as SettingsIcon, Star, X } from "lucide-react"
+import { Alert } from "@/components/ui/alert"
+import { Badge } from "@/components/ui/badge"
+import { Button } from "@/components/ui/button"
+import { Input } from "@/components/ui/input"
+import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible"
+import { Empty, EmptyContent, EmptyDescription } from "@/components/ui/empty"
+import { Sheet, SheetClose, SheetContent, SheetHeader, SheetTitle } from "@/components/ui/sheet"
+import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table"
+import { Toggle } from "@/components/ui/toggle"
+import { IconTooltip } from "@/components/ui/icon-tooltip"
+import { SkillDetail } from "@/pages/SkillDetail"
+import { AgentIcon } from "@/components/AgentIcon"
+import { agentSource } from "@/lib/agentSources"
+import { SkillUpdateBadge } from "@/components/SkillUpdateBadge"
+import { isUnreadSkill, markSkillSeen, type SeenSkills } from "@/lib/newSkills"
+import { useSkillClock } from "@/hooks/useSkillClock"
+import { groupSkillDirectories, hasUpdate, matches, type Inventory, type Skill, type SkillUpdate } from "@/lib/model"
+import { AiSettings } from "@/pages/AiSettings"
+import { findRepository, hydrateRepositoryLookups, retainRepositoryLookups, type RepositoryLookupCache } from "@/lib/repositories"
+import type { SettingsView } from "@/lib/aiModels"
+import { compareSkills, readSkillSort, saveSkillSort, type SkillSort } from "@/lib/skillSort"
+import { Select, SelectButton, SelectContent, SelectGroup, SelectItem, SelectLabel } from "@/components/ui/select"
+
+const initial: Inventory = { skills: [], errors: [] }
+const SEEN_KEY = "seen-new-skills"
+const FAVORITES_KEY = "favorite-skills"
+const FAVORITES_ROOT = "__favorites__"
+
+function readSeen(): SeenSkills {
+  try {
+    const value: unknown = JSON.parse(localStorage.getItem(SEEN_KEY) ?? "{}")
+    return value && typeof value === "object" ? value as SeenSkills : {}
+  } catch { return {} }
+}
+
+function readFavorites(): Set<string> {
+  try {
+    const value: unknown = JSON.parse(localStorage.getItem(FAVORITES_KEY) ?? "[]")
+    if (!Array.isArray(value)) return new Set()
+    return new Set(value.filter((item): item is string => typeof item === "string" && item.length > 0))
+  } catch { return new Set() }
+}
+
+function withoutItem<T>(set: Set<T>, item: T): Set<T> {
+  if (!set.has(item)) return set
+  const next = new Set(set)
+  next.delete(item)
+  return next
+}
+
+function saveFavorites(favorites: Set<string>) {
+  try { localStorage.setItem(FAVORITES_KEY, JSON.stringify([...favorites])) } catch { /* Keep the selection for this session. */ }
+}
+
+function filterByRoot<T extends { favorite: boolean; directories: Skill[] }>(groups: T[], root: string): T[] {
+  if (root === FAVORITES_ROOT) return groups.filter(item => item.favorite)
+  if (root) return groups.filter(item => item.directories.some(directory => directory.root === root))
+  return groups
+}
+
+const filterToggleClass =
+  "h-[32px] gap-[6px] border-border bg-white px-[10px] text-[12px] font-medium text-muted-foreground hover:bg-secondary hover:text-foreground data-pressed:bg-secondary data-pressed:text-foreground"
+
+function formatRelativeTime(timestamp: number | null, now: number): string {
+  if (timestamp === null || !Number.isFinite(timestamp) || timestamp <= 0) return "—"
+  const diff = Math.max(0, now - timestamp)
+  if (diff < 60_000) return "刚刚"
+  if (diff < 3_600_000) return `${Math.max(1, Math.floor(diff / 60_000))} 分钟前`
+  if (diff < 86_400_000) return `${Math.floor(diff / 3_600_000)} 小时前`
+  if (diff < 30 * 86_400_000) return `${Math.floor(diff / 86_400_000)} 天前`
+  if (diff < 365 * 86_400_000) return `${Math.floor(diff / (30 * 86_400_000))} 个月前`
+  return new Date(timestamp).toLocaleDateString("zh-CN")
+}
+
+export function App() {
+  const [report, setReport] = useState(initial)
+  const now = useSkillClock(report.skills)
+  const rememberRepository = useCallback((digest: string, url: string) => {
+    setReport(current => ({ ...current, skills: current.skills.map(skill =>
+      skill.digest === digest && !skill.repository ? { ...skill, repository: url } : skill
+    ) }))
+  }, [])
+  const [busy, setBusy] = useState(true)
+  const [spinning, setSpinning] = useState(false)
+  const [query, setQuery] = useState("")
+  const [filterUpdate, setFilterUpdate] = useState(false)
+  const [filterUnread, setFilterUnread] = useState(false)
+  const [sortOrder, setSortOrder] = useState<SkillSort>(readSkillSort)
+  const [root, setRoot] = useState("")
+  const [selection, setSelection] = useState("")
+  const [error, setError] = useState("")
+  const lock = useRef(false)
+  const search = useRef<HTMLInputElement>(null)
+  const [showSettings, setShowSettings] = useState(false)
+  const [configured, setConfigured] = useState(false)
+  const [automatic, setAutomatic] = useState(false)
+  const [summaries, setSummaries] = useState<Record<string, string>>({})
+  const [activeDigest, setActiveDigest] = useState("")
+  const generating = useRef(false)
+  const summaryPass = useRef(0)
+  const [aiError, setAiError] = useState("")
+  const repositoryPass = useRef(0)
+  const [seen, setSeen] = useState(readSeen)
+  const [favorites, setFavorites] = useState(readFavorites)
+  const [updates, setUpdates] = useState<Record<string, SkillUpdate>>({})
+  const updatePass = useRef(0)
+  const [updatingLocks, setUpdatingLocks] = useState<Set<string>>(() => new Set())
+  const [recentlyUpdated, setRecentlyUpdated] = useState<Set<string>>(() => new Set())
+  const [updateNotice, setUpdateNotice] = useState<{ tone: "success" | "error"; message: string } | null>(null)
+  const pendingSelectionLockRef = useRef<string | null>(null)
+  const pendingSelectionTargetRef = useRef<string | null>(null)
+  const recentUpdateTimersRef = useRef<Map<string, number>>(new Map())
+
+  const clearRecentlyUpdated = useCallback(() => {
+    for (const timer of recentUpdateTimersRef.current.values()) {
+      window.clearTimeout(timer)
+    }
+    recentUpdateTimersRef.current.clear()
+    setRecentlyUpdated(new Set())
+  }, [])
+
+  const markRecentlyUpdated = useCallback((lockName: string) => {
+    const existing = recentUpdateTimersRef.current.get(lockName)
+    if (existing !== undefined) window.clearTimeout(existing)
+    setRecentlyUpdated(previous => new Set(previous).add(lockName))
+    const timer = window.setTimeout(() => {
+      recentUpdateTimersRef.current.delete(lockName)
+      setRecentlyUpdated(previous => withoutItem(previous, lockName))
+    }, 5000)
+    recentUpdateTimersRef.current.set(lockName, timer)
+  }, [])
+
+  useEffect(() => {
+    if (updateNotice?.tone !== "success") return
+    const timer = window.setTimeout(() => setUpdateNotice(null), 4000)
+    return () => window.clearTimeout(timer)
+  }, [updateNotice])
+
+  useEffect(() => {
+    if (!filterUpdate) clearRecentlyUpdated()
+  }, [filterUpdate, clearRecentlyUpdated])
+
+  useEffect(() => clearRecentlyUpdated, [clearRecentlyUpdated])
+
+  function toggleFavorite(name: string) {
+    setFavorites(previous => {
+      const next = new Set(previous)
+      if (next.has(name)) next.delete(name)
+      else next.add(name)
+      saveFavorites(next)
+      return next
+    })
+  }
+
+  function openGroup(key: string, directories: Skill[]) {
+    setSelection(key)
+    let next = seen
+    for (const { directory, installedAt } of directories) {
+      if (installedAt !== null && isUnreadSkill(directory, installedAt, now, next)) {
+        next = markSkillSeen(next, directory, installedAt, now)
+      }
+    }
+    if (next === seen) return
+    setSeen(next)
+    try { localStorage.setItem(SEEN_KEY, JSON.stringify(next)) } catch { /* Keep the dot hidden for this session. */ }
+  }
+
+  async function checkRepositories(skills: Skill[]) {
+    const pass = ++repositoryPass.current
+    const visited = new Set<string>()
+    for (const skill of skills) {
+      if (pass !== repositoryPass.current) break
+      if (skill.repository || !skill.digest || visited.has(skill.digest)) continue
+      visited.add(skill.digest)
+      try {
+        const result = await findRepository(skill.directory, skill.digest)
+        if (result.status === "found") rememberRepository(skill.digest, result.url)
+        if (result.status === "rateLimited") break
+      } catch { /* Continue with other skills if this lookup fails. */ }
+    }
+  }
+
+  function applySettings(settings: SettingsView) {
+    setConfigured(settings.models.some(m => m.id === settings.activeModel))
+    setAutomatic(settings.autoGenerate)
+    if (!settings.autoGenerate) {
+      ++summaryPass.current
+      setSummaries({})
+    }
+    setAiError("")
+  }
+
+  async function generate(skill: Skill) {
+    if (generating.current || !skill.digest) return
+    generating.current = true
+    const pass = summaryPass.current
+    setActiveDigest(skill.digest)
+    setAiError("")
+    try {
+      const summary = await invoke<string>("generate_summary", { directory: skill.directory, id: skill.digest, force: false })
+      if (pass === summaryPass.current) setSummaries(previous => ({ ...previous, [skill.digest]: summary }))
+    } catch (reason) {
+      if (pass === summaryPass.current) setAiError(skill.name + "：" + String(reason))
+    } finally {
+      generating.current = false
+      setActiveDigest("")
+    }
+  }
+
+  useEffect(() => {
+    if (!automatic || !configured || busy || aiError || activeDigest || showSettings) return
+    const missing = report.skills.find(skill => skill.digest && !summaries[skill.digest])
+    if (missing) void generate(missing)
+  }, [automatic, configured, busy, aiError, activeDigest, showSettings, report.skills, summaries])
+
+  async function refresh(animate = false) {
+    if (lock.current) return
+    lock.current = true
+    ++repositoryPass.current
+    setBusy(true)
+    if (animate) {
+      setSpinning(true)
+      clearRecentlyUpdated()
+    }
+    setError("")
+    try {
+      if (!isTauri()) throw new Error("请在 Windows 客户端中打开以扫描本机目录。")
+      const next = await invoke<Inventory>("scan_skills")
+      if (!next.errors.length) retainRepositoryLookups(new Set(next.skills.map(skill => skill.digest)))
+      setReport(next)
+      if (pendingSelectionLockRef.current || pendingSelectionTargetRef.current) {
+        const targetLock = pendingSelectionLockRef.current
+        const targetPath = pendingSelectionTargetRef.current
+        pendingSelectionLockRef.current = null
+        pendingSelectionTargetRef.current = null
+        const nextGroups = groupSkillDirectories([...next.skills].sort((a, b) => compareSkills(a, b, sortOrder)))
+        const matched = nextGroups.find(([, directories]) =>
+          (targetLock && directories.some(d => d.lockName === targetLock))
+          || (targetPath && directories.some(d => d.target === targetPath)),
+        )
+        if (matched) setSelection(matched[0])
+      }
+      setRoot(previous => previous === FAVORITES_ROOT || next.skills.some(s => s.root === previous) ? previous : "")
+      const [cache, settings, lookups] = await Promise.allSettled([
+        invoke<Record<string, string>>("load_summaries"),
+        invoke<SettingsView>("ai_settings"),
+        invoke<RepositoryLookupCache>("load_repository_lookups"),
+      ])
+      if (lookups.status === "fulfilled") hydrateRepositoryLookups(lookups.value)
+      void checkRepositories(next.skills)
+      const pass = ++updatePass.current
+      void invoke<Record<string, SkillUpdate>>("check_skill_updates")
+        .then(result => { if (pass === updatePass.current) setUpdates(result) })
+        .catch(() => { /* Update status is optional and retried on the next scan. */ })
+      if (settings.status === "fulfilled") applySettings(settings.value)
+      else setAiError(String(settings.reason))
+      if (cache.status === "fulfilled") setSummaries(settings.status === "fulfilled" && settings.value.autoGenerate ? cache.value : {})
+      else setAiError(String(cache.reason))
+    } catch (reason) {
+      setError(String(reason))
+    } finally {
+      lock.current = false
+      setBusy(false)
+    }
+  }
+
+  useEffect(() => {
+    void refresh()
+    const onKey = (event: KeyboardEvent) => {
+      if (document.querySelector('[role="dialog"]')) return
+      if (event.ctrlKey && event.key.toLowerCase() === "f") {
+        event.preventDefault()
+        search.current?.focus()
+      }
+    }
+    window.addEventListener("keydown", onKey)
+    return () => window.removeEventListener("keydown", onKey)
+  }, [])
+
+  const sources = useMemo(() => {
+    const labels = new Map(report.skills.map(skill => [skill.root, skill.label]))
+    return [...labels].sort(([a, x], [b, y]) =>
+      Number(agentSource(y).name === "Agents") - Number(agentSource(x).name === "Agents")
+      || x.localeCompare(y, "zh-CN") || a.localeCompare(b))
+  }, [report.skills])
+
+  const sortedSkills = useMemo(
+    () => [...report.skills].sort((a, b) => compareSkills(a, b, sortOrder)),
+    [report.skills, sortOrder],
+  )
+
+  const allGroups = useMemo(() => groupSkillDirectories(sortedSkills), [sortedSkills])
+
+  const groupItems = useMemo(() => allGroups.map(([key, directories]) => {
+    const [skill] = directories
+    const unread = directories.some(directory => isUnreadSkill(directory.directory, directory.installedAt, now, seen))
+    const lockDirectory = directories.find(
+      directory => directory.lockName && hasUpdate(updates[directory.lockName]),
+    ) ?? directories.find(directory => Boolean(directory.lockName))
+    const lockName = lockDirectory?.lockName ?? null
+    const update = lockName ? updates[lockName] : undefined
+    const updateAvailable = hasUpdate(update)
+    const justUpdated = Boolean(lockName && recentlyUpdated.has(lockName))
+    const updating = Boolean(lockName && updatingLocks.has(lockName))
+    const favorite = favorites.has(skill.name)
+    const description = (automatic ? summaries[skill.digest]?.trim() : undefined) || skill.description.trim() || "暂无描述"
+    let latest = -1
+    for (const directory of directories) {
+      latest = Math.max(latest, directory.modifiedAt ?? -1, directory.installedAt ?? -1)
+    }
+    return {
+      key,
+      skill,
+      directories,
+      lockName,
+      update,
+      unread,
+      hasUpdate: updateAvailable,
+      justUpdated,
+      updating,
+      favorite,
+      description,
+      latestAt: latest > 0 ? latest : null,
+    }
+  }), [allGroups, now, seen, updates, recentlyUpdated, updatingLocks, favorites, automatic, summaries])
+
+  const queryMatchedGroups = useMemo(() => groupItems.filter(item => {
+    if (!query.trim()) return true
+    return item.directories.some(directory =>
+      matches(directory, query, automatic ? summaries[directory.digest] : undefined),
+    )
+  }), [groupItems, query, automatic, summaries])
+
+  const dirBaseGroups = useMemo(() => queryMatchedGroups.filter(item => {
+    if (!filterUpdate && !filterUnread) return true
+    return (filterUpdate && (item.hasUpdate || item.justUpdated)) || (filterUnread && item.unread)
+  }), [queryMatchedGroups, filterUpdate, filterUnread])
+
+  const statusBaseGroups = useMemo(() => filterByRoot(queryMatchedGroups, root), [queryMatchedGroups, root])
+
+  const statusUpdateCount = useMemo(() => statusBaseGroups.filter(item => item.hasUpdate).length, [statusBaseGroups])
+  const statusUnreadCount = useMemo(() => statusBaseGroups.filter(item => item.unread).length, [statusBaseGroups])
+  const favoriteCount = useMemo(() => dirBaseGroups.filter(item => item.favorite).length, [dirBaseGroups])
+
+  const sourceCounts = useMemo(() => {
+    const counts = new Map<string, number>()
+    for (const [path] of sources) counts.set(path, 0)
+    for (const item of dirBaseGroups) {
+      const seenRoots = new Set(item.directories.map(directory => directory.root))
+      for (const path of seenRoots) counts.set(path, (counts.get(path) ?? 0) + 1)
+    }
+    return counts
+  }, [sources, dirBaseGroups])
+
+  const visibleGroups = useMemo(() => filterByRoot(dirBaseGroups, root), [dirBaseGroups, root])
+
+  const activeGroup = selection ? allGroups.find(([key]) => key === selection) : undefined
+  const activeDirectories = activeGroup?.[1]
+  const activeRoot = root && root !== FAVORITES_ROOT ? root : ""
+  const selectedSkill = activeDirectories
+    ? ((activeRoot ? activeDirectories.find(directory =>
+      directory.root === activeRoot && hasUpdate(directory.lockName ? updates[directory.lockName] : undefined)
+    ) : undefined)
+      ?? (activeRoot ? activeDirectories.find(directory => directory.root === activeRoot) : undefined)
+      ?? activeDirectories.find(directory => hasUpdate(directory.lockName ? updates[directory.lockName] : undefined))
+      ?? activeDirectories.find(directory => !directory.linked)
+      ?? activeDirectories[0])
+    : undefined
+  const selectedLockName = selectedSkill?.lockName
+    ?? activeDirectories?.find(directory => Boolean(directory.lockName))?.lockName
+    ?? null
+  const selectedUpdate = selectedLockName ? updates[selectedLockName] : undefined
+
+  async function applySingleUpdate(lockName: string, skillName: string) {
+    if (updatingLocks.has(lockName)) return
+    setUpdatingLocks(previous => new Set(previous).add(lockName))
+    setUpdateNotice(null)
+    if (selectedLockName === lockName) pendingSelectionLockRef.current = lockName
+    try {
+      await invoke<string>("update_skill", { name: lockName })
+      setUpdates(previous => ({ ...previous, [lockName]: { status: "latest" } }))
+      markRecentlyUpdated(lockName)
+      setUpdateNotice({ tone: "success", message: `${skillName} 已更新至最新版本并同步 .skill-lock.json` })
+      await refresh(false)
+    } catch (reason) {
+      pendingSelectionLockRef.current = null
+      setUpdateNotice({ tone: "error", message: `${skillName} 更新失败：${String(reason)}` })
+    } finally {
+      setUpdatingLocks(previous => withoutItem(previous, lockName))
+    }
+  }
+
+  async function handleRemoveLink(directory: string, sourceName: string) {
+    await invoke("remove_skill_link", { directory })
+    if (selectedSkill) pendingSelectionTargetRef.current = selectedSkill.target
+    setUpdateNotice({ tone: "success", message: `已移除 ${sourceName} 软链接（实际目录已保留）` })
+    await refresh(false)
+  }
+
+  async function handleDeleteTargets(skillName: string, targetPaths: string[], deletingAll: boolean) {
+    const result = await invoke<{ removedLinks: number; recycledDirs: number }>("delete_skill", { targets: targetPaths })
+    if (deletingAll) {
+      setSelection("")
+      setFavorites(previous => {
+        const next = withoutItem(previous, skillName)
+        if (next !== previous) saveFavorites(next)
+        return next
+      })
+    } else if (selectedSkill) {
+      pendingSelectionTargetRef.current = selectedSkill.target
+    }
+    setUpdateNotice({
+      tone: "success",
+      message: `已将 ${skillName} 移入 Windows 回收站${result.removedLinks > 0 ? `，并移除 ${result.removedLinks} 个软链接` : ""}`,
+    })
+    await refresh(false)
+  }
+
+  const sortLabel = sortOrder === "modified" ? "最近变更" : "字母顺序"
+  const sourceLabel = sources.find(([path]) => path === root)?.[1]
+  const sourceName = root === FAVORITES_ROOT ? "收藏" : sourceLabel ? agentSource(sourceLabel).name : "全部"
+  const errors = [...(error ? [error] : []), ...report.errors]
+  const hasFilters = Boolean(query.trim() || root || filterUpdate || filterUnread)
+
+  return <main className="app-shell">
+    <nav className="rail" aria-label="按目录浏览">
+      <div className="rail-sources">
+        <IconTooltip label={`全部 (${dirBaseGroups.length})`} side="right">
+          <Button
+            variant="ghost"
+            size="icon"
+            aria-label="浏览全部技能"
+            aria-current={root === "" ? "page" : undefined}
+            onClick={() => setRoot("")}
+          >
+            <LayoutGrid />
+          </Button>
+        </IconTooltip>
+        {sources.map(([path, label]) => {
+          const name = agentSource(label).name
+          return <IconTooltip key={path} label={`${name} (${sourceCounts.get(path) ?? 0})`} side="right">
+            <Button
+              variant="ghost"
+              size="icon"
+              aria-label={"浏览 " + name}
+              aria-description={path}
+              aria-current={root === path ? "page" : undefined}
+              onClick={() => setRoot(path)}
+            >
+              <AgentIcon label={label} />
+            </Button>
+          </IconTooltip>
+        })}
+        <span className="rail-divider" role="separator" aria-hidden="true" />
+        <IconTooltip label={`收藏 (${favoriteCount})`} side="right">
+          <Button
+            variant="ghost"
+            size="icon"
+            aria-label="浏览收藏的技能"
+            aria-current={root === FAVORITES_ROOT ? "page" : undefined}
+            onClick={() => setRoot(FAVORITES_ROOT)}
+          >
+            <Star className={root === FAVORITES_ROOT ? "rail-star-active" : undefined} />
+          </Button>
+        </IconTooltip>
+      </div>
+      <IconTooltip label="AI 设置" side="right">
+        <Button variant="ghost" size="icon" aria-label="AI 设置" onClick={() => setShowSettings(true)}>
+          <SettingsIcon />
+        </Button>
+      </IconTooltip>
+    </nav>
+
+    <section className="main-table-pane" aria-label="技能一览表">
+      <div className="table-topbar">
+        <div className="topbar-heading">
+          <h1 className="topbar-title" title={sourceName}>{sourceName}</h1>
+          <span className="topbar-count">{visibleGroups.length}</span>
+        </div>
+
+        <div className="topbar-controls">
+          <div className="topbar-search">
+            <Search />
+            <Input
+              ref={search}
+              type="search"
+              aria-label="搜索技能名称、介绍、路径或目录"
+              title="搜索技能名称、介绍、路径或目录 (Ctrl+F)"
+              placeholder="搜索技能"
+              value={query}
+              onChange={event => setQuery(event.target.value)}
+            />
+          </div>
+
+          <IconTooltip label="重新扫描" side="bottom">
+            <Button
+              variant="outline"
+              size="icon"
+              disabled={busy}
+              aria-label="重新扫描"
+              className="topbar-refresh-btn disabled:opacity-100"
+              onClick={() => void refresh(true)}
+            >
+              <RefreshCw
+                className={spinning ? "refresh-spin" : ""}
+                onAnimationIteration={() => { if (!busy) setSpinning(false) }}
+              />
+            </Button>
+          </IconTooltip>
+
+          {statusUpdateCount > 0 && (
+            <Toggle
+              size="sm"
+              variant="outline"
+              className={filterToggleClass}
+              data-tone="update"
+              title="查看有上游更新的技能"
+              pressed={filterUpdate}
+              onPressedChange={setFilterUpdate}
+            >
+              <span>更新</span>
+              <Badge variant="secondary" className="h-[16px] px-[6px] font-mono text-[12px] tabular-nums">{statusUpdateCount}</Badge>
+            </Toggle>
+          )}
+
+          {statusUnreadCount > 0 && (
+            <Toggle
+              size="sm"
+              variant="outline"
+              className={filterToggleClass}
+              data-tone="unread"
+              title="查看 72 小时内新安装且尚未打开的技能"
+              pressed={filterUnread}
+              onPressedChange={setFilterUnread}
+            >
+              <span>新装</span>
+              <Badge variant="secondary" className="h-[16px] px-[6px] font-mono text-[12px] tabular-nums">{statusUnreadCount}</Badge>
+            </Toggle>
+          )}
+
+          <Select value={sortOrder} onValueChange={value => {
+            if (value !== "modified" && value !== "alphabetical") return
+            setSortOrder(value)
+            saveSkillSort(value)
+          }}>
+            <SelectButton
+              render={<Button variant="outline" size="sm" className="topbar-sort-btn" />}
+              aria-label="技能排序"
+              title={"排序：" + sortLabel}
+            >
+              {sortOrder === "modified" ? <Clock data-icon="inline-start" /> : <ArrowDownAZ data-icon="inline-start" />}
+              <span>{sortLabel}</span>
+            </SelectButton>
+            <SelectContent align="end" alignItemWithTrigger={false} className="min-w-60">
+              <SelectGroup>
+                <SelectLabel>排序方式</SelectLabel>
+                <SelectItem value="modified"><Clock />最近变更<span className="text-xs text-muted-foreground">最近在前</span></SelectItem>
+                <SelectItem value="alphabetical"><ArrowDownAZ />字母顺序<span className="text-xs text-muted-foreground">A → Z</span></SelectItem>
+              </SelectGroup>
+            </SelectContent>
+          </Select>
+        </div>
+      </div>
+      {updateNotice && (
+        <Alert
+          variant={updateNotice.tone === "error" ? "warning" : "success"}
+          role="status"
+          data-tone={updateNotice.tone}
+          className="shrink-0 rounded-none border-0 border-b px-[16px] py-[8px] text-[12px]"
+        >
+          <div className="flex items-center justify-between gap-3">
+            <span>{updateNotice.message}</span>
+            <Button variant="ghost" size="xs" className="h-auto shrink-0 p-0 text-inherit hover:bg-transparent hover:underline" onClick={() => setUpdateNotice(null)}>收起</Button>
+          </div>
+        </Alert>
+      )}
+      {(errors.length > 0 || aiError) && (
+        <div className="shrink-0 border-b border-border bg-muted px-[16px] py-[8px]">
+          {errors.length > 0 && (
+            <Alert className="border-0 bg-transparent p-0 text-warning-foreground">
+              <Collapsible>
+                <CollapsibleTrigger render={<Button variant="ghost" size="sm" className="justify-start text-inherit hover:bg-black/5" />}>
+                  <ChevronRight data-icon="inline-start" className="group-aria-expanded/button:rotate-90" />
+                  {error ? "扫描失败" : "部分目录未能读取"}（{errors.length}）
+                </CollapsibleTrigger>
+                <CollapsibleContent><ul className="max-h-[100px] overflow-auto text-[13px] [overflow-wrap:anywhere]">{errors.map((message, i) => <li key={i}>{message}</li>)}</ul></CollapsibleContent>
+              </Collapsible>
+            </Alert>
+          )}
+          {aiError && (
+            <Alert className="border-0 bg-transparent p-0 text-warning-foreground">
+              <span className="text-[13px]">AI 简介：{aiError}</span>
+            </Alert>
+          )}
+        </div>
+      )}
+
+      {visibleGroups.length > 0 ? (
+        <div className="min-h-0 flex-1 overflow-auto [scrollbar-width:thin]">
+          <Table className="min-w-[560px] text-left">
+            <TableHeader>
+              <TableRow className="hover:bg-transparent">
+                <TableHead className="col-name sticky top-0 z-[2] h-[36px] w-[320px] max-w-[350px] border-b border-border bg-muted px-[16px] py-0 font-mono text-[12px] font-normal text-[var(--ink-mute)]">技能名称</TableHead>
+                <TableHead className="col-desc sticky top-0 z-[2] h-[36px] min-w-[200px] border-b border-border bg-muted px-[16px] py-0 font-mono text-[12px] font-normal text-[var(--ink-mute)]">技能介绍</TableHead>
+                <TableHead className="col-time sticky top-0 z-[2] h-[36px] w-24 border-b border-border bg-muted px-[16px] py-0 text-right font-mono text-[12px] font-normal whitespace-nowrap text-[var(--ink-mute)]">最近变更</TableHead>
+              </TableRow>
+            </TableHeader>
+            <TableBody>
+              {visibleGroups.map(item => (
+                <TableRow
+                  key={item.key}
+                  tabIndex={0}
+                  className="group/row cursor-pointer border-border hover:bg-muted focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring data-[selected=true]:bg-secondary"
+                  data-selected={selection === item.key || undefined}
+                  onClick={() => openGroup(item.key, item.directories)}
+                  onKeyDown={event => {
+                    if (event.key === "Enter" || event.key === " ") {
+                      event.preventDefault()
+                      openGroup(item.key, item.directories)
+                    }
+                  }}
+                >
+                  <TableCell className="col-name px-[16px] py-[10px] text-[13px]">
+                    <div className="skill-name-cell">
+                      <span className="unread-slot">
+                        {item.unread && <span className="unread-dot" title="新安装，尚未查看" aria-label="新安装，尚未查看" />}
+                      </span>
+                      <span className="skill-row-name" title={item.skill.name}>{item.skill.name}</span>
+                      {item.skill.version && <span className="skill-row-version">v{item.skill.version}</span>}
+                      <SkillUpdateBadge update={item.update} justUpdated={item.justUpdated} updating={item.updating} />
+                      <IconTooltip label={item.favorite ? "取消收藏" : "收藏"} side="top">
+                        <Toggle
+                          size="sm"
+                          className="size-[22px] min-w-0 shrink-0 rounded-[5px] p-0 text-zinc-400 opacity-0 transition-opacity group-hover/row:opacity-100 group-focus-within/row:opacity-100 focus-visible:opacity-100 data-pressed:opacity-100 hover:bg-secondary hover:text-foreground data-pressed:bg-transparent data-pressed:text-amber-600 data-pressed:[&_svg]:fill-amber-500 data-pressed:hover:bg-amber-50 data-pressed:hover:text-amber-700 [&_svg]:size-[14px]"
+                          pressed={item.favorite}
+                          onPressedChange={() => toggleFavorite(item.skill.name)}
+                          aria-label={(item.favorite ? "取消收藏 " : "收藏 ") + item.skill.name}
+                          onClick={event => event.stopPropagation()}
+                          onKeyDown={event => {
+                            if (event.key === "Enter" || event.key === " ") {
+                              event.stopPropagation()
+                            }
+                          }}
+                        >
+                          <Star />
+                        </Toggle>
+                      </IconTooltip>
+                    </div>
+                  </TableCell>
+                  <TableCell className="col-desc px-[16px] py-[10px] text-[13px] whitespace-normal">
+                    <p className="skill-row-desc" title={item.description}>{item.description}</p>
+                  </TableCell>
+                  <TableCell className="col-time px-[16px] py-[10px] text-right text-[13px]">
+                    <span
+                      className="skill-row-time"
+                      title={item.latestAt ? new Date(item.latestAt).toLocaleString("zh-CN") : undefined}
+                    >
+                      {formatRelativeTime(item.latestAt, now)}
+                    </span>
+                  </TableCell>
+                </TableRow>
+              ))}
+            </TableBody>
+          </Table>
+        </div>
+      ) : (
+        <Empty className="flex-1 gap-[10px] rounded-none px-[20px] py-[36px]">
+          <EmptyDescription className="text-sm">
+            {busy && !report.skills.length
+              ? "正在读取本地 Skills…"
+              : root === FAVORITES_ROOT && !query.trim() && !filterUpdate && !filterUnread
+                ? "暂无收藏的 Skill"
+                : hasFilters
+                  ? "没有匹配的 Skill"
+                  : error
+                    ? "无法加载技能清单"
+                    : "在已扫描范围内未发现 Skill"}
+          </EmptyDescription>
+          {hasFilters && (
+            <EmptyContent>
+              <Button variant="outline" size="sm" onClick={() => { setQuery(""); setRoot(""); setFilterUpdate(false); setFilterUnread(false) }}>
+                重置筛选
+              </Button>
+            </EmptyContent>
+          )}
+        </Empty>
+      )}
+    </section>
+
+    <Sheet open={Boolean(selectedSkill && activeDirectories)} onOpenChange={isOpen => { if (!isOpen) setSelection("") }}>
+      <SheetContent
+        side="right"
+        showCloseButton={false}
+        className="w-[min(680px,100vw)]! gap-0 bg-background sm:max-w-none!"
+      >
+          <SheetHeader className="flex-row items-center justify-between gap-3 border-b border-border bg-muted px-[20px] py-[10px]">
+            <SheetTitle className="text-sm font-medium text-muted-foreground">Skill 详情</SheetTitle>
+            <SheetClose render={<Button variant="ghost" size="icon-sm" aria-label="关闭详情" />}>
+              <X />
+            </SheetClose>
+          </SheetHeader>
+          {selectedSkill && activeDirectories && (
+            <SkillDetail
+              key={selectedSkill.directory + selectedSkill.target}
+              skill={selectedSkill}
+              directories={activeDirectories}
+              description={selectedSkill.description}
+              aiSummary={automatic ? summaries[selectedSkill.digest]?.trim() : undefined}
+              update={selectedUpdate}
+              updating={Boolean(selectedLockName && updatingLocks.has(selectedLockName))}
+              justUpdated={Boolean(selectedLockName && recentlyUpdated.has(selectedLockName))}
+              onUpdate={selectedLockName ? () => applySingleUpdate(selectedLockName, selectedSkill.name) : undefined}
+              onRemoveLink={handleRemoveLink}
+              onDeleteTargets={(targets, deletingAll) => handleDeleteTargets(selectedSkill.name, targets, deletingAll)}
+              repositoryLookupReady={!busy}
+              rememberRepository={rememberRepository}
+            />
+          )}
+      </SheetContent>
+    </Sheet>
+
+    {showSettings && <AiSettings close={() => setShowSettings(false)} changed={applySettings} saved={applySettings} />}
+  </main>
+}
