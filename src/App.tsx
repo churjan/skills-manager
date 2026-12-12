@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import { invoke, isTauri } from "@tauri-apps/api/core"
-import { ArrowDownAZ, ChevronRight, Clock, LayoutGrid, RefreshCw, Search, Settings as SettingsIcon, Star, X } from "lucide-react"
+import { ArrowDown, ArrowDownAZ, ChevronRight, Clock, LayoutGrid, RefreshCw, Search, Settings as SettingsIcon, Star, X } from "lucide-react"
 import { Alert } from "@/components/ui/alert"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
@@ -553,6 +553,7 @@ export function App() {
             >
               {sortOrder === "modified" ? <Clock data-icon="inline-start" /> : <ArrowDownAZ data-icon="inline-start" />}
               <span>{sortLabel}</span>
+              {sortOrder === "modified" && <ArrowDown data-icon="inline-end" />}
             </SelectButton>
             <SelectContent align="end" alignItemWithTrigger={false} className="min-w-60">
               <SelectGroup>
@@ -599,13 +600,13 @@ export function App() {
       )}
 
       {visibleGroups.length > 0 ? (
-        <div className="min-h-0 flex-1 overflow-auto [scrollbar-width:thin]">
+        <div className="skill-list">
           <Table className="min-w-[560px] text-left">
             <TableHeader>
               <TableRow className="hover:bg-transparent">
-                <TableHead className="col-name sticky top-0 z-[2] h-[36px] w-[320px] max-w-[350px] border-b border-border bg-muted px-[16px] py-0 font-mono text-[12px] font-normal text-[var(--ink-mute)]">技能名称</TableHead>
-                <TableHead className="col-desc sticky top-0 z-[2] h-[36px] min-w-[200px] border-b border-border bg-muted px-[16px] py-0 font-mono text-[12px] font-normal text-[var(--ink-mute)]">技能介绍</TableHead>
-                <TableHead className="col-time sticky top-0 z-[2] h-[36px] w-24 border-b border-border bg-muted px-[16px] py-0 text-right font-mono text-[12px] font-normal whitespace-nowrap text-[var(--ink-mute)]">最近变更</TableHead>
+                <TableHead className="w-[320px] max-w-[350px]">技能名称</TableHead>
+                <TableHead className="min-w-[200px]">技能介绍</TableHead>
+                <TableHead className="w-24 text-right">最近变更</TableHead>
               </TableRow>
             </TableHeader>
             <TableBody>
@@ -613,7 +614,7 @@ export function App() {
                 <TableRow
                   key={item.key}
                   tabIndex={0}
-                  className="group/row cursor-pointer border-border hover:bg-muted focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring data-[selected=true]:bg-secondary"
+                  className="group/row h-[46px] cursor-pointer border-list-divider hover:bg-muted focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring data-[selected=true]:bg-secondary"
                   data-selected={selection === item.key || undefined}
                   onClick={() => openGroup(item.key, item.directories)}
                   onKeyDown={event => {
@@ -623,11 +624,9 @@ export function App() {
                     }
                   }}
                 >
-                  <TableCell className="col-name px-[16px] py-[10px] text-[13px]">
+                  <TableCell className="px-[16px] py-[10px]">
                     <div className="skill-name-cell">
-                      <span className="unread-slot">
-                        {item.unread && <span className="unread-dot" title="新安装，尚未查看" aria-label="新安装，尚未查看" />}
-                      </span>
+                      {item.unread && <span className="unread-dot" title="新安装，尚未查看" aria-label="新安装，尚未查看" />}
                       <span className="skill-row-name" title={item.skill.name}>{item.skill.name}</span>
                       {item.skill.version && <span className="skill-row-version">v{item.skill.version}</span>}
                       <SkillUpdateBadge update={item.update} justUpdated={item.justUpdated} updating={item.updating} />

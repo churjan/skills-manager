@@ -6,6 +6,7 @@
   --color-muted: #fafafa;
   --color-muted-foreground: #4d4d4d;
   --color-border: #ebebeb;
+  --color-list-divider: #f0f0f0;
   --color-input: #ebebeb;
   --color-popover: var(--color-background);
   --color-popover-foreground: var(--color-foreground);
@@ -108,7 +109,7 @@ button:disabled { cursor: default; }
   background: #ffffff;
   border-color: transparent;
   color: var(--color-foreground);
-  box-shadow: var(--shadow-level-2);
+  box-shadow: var(--shadow-level-1);
 }
 .rail .agent-logo, .rail svg {
   width: 20px;
@@ -146,7 +147,7 @@ button:disabled { cursor: default; }
 }
 .topbar-title {
   margin: 0;
-  font-size: 15px;
+  font-size: 16px;
   font-weight: 600;
   letter-spacing: -0.02em;
   color: var(--color-foreground);
@@ -169,12 +170,12 @@ button:disabled { cursor: default; }
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 6px;
+  gap: 8px;
   flex-shrink: 0;
 }
 .topbar-search {
   position: relative;
-  width: 240px;
+  width: clamp(180px, 22vw, 260px);
 }
 .topbar-search > svg {
   position: absolute;
@@ -200,6 +201,7 @@ button:disabled { cursor: default; }
 }
 .topbar-search input:focus {
   border-color: var(--hairline-strong);
+  box-shadow: none;
 }
 
 .topbar-refresh-btn {
@@ -223,7 +225,7 @@ button:disabled { cursor: default; }
   border: 1px solid var(--divider);
   background: #ffffff;
   color: var(--color-foreground);
-  font-size: 12px;
+  font-size: 13px;
   font-weight: 500;
 }
 .topbar-sort-btn:hover {
@@ -248,26 +250,48 @@ button:disabled { cursor: default; }
   overflow: hidden;
 }
 
+.skill-list {
+  flex: 1;
+  min-height: 0;
+}
+.skill-list > [data-slot="table-container"] {
+  height: 100%;
+  overflow: auto;
+  scrollbar-width: thin;
+  scrollbar-color: #d4d4d4 transparent;
+}
+.skill-list > [data-slot="table-container"]:hover {
+  scrollbar-color: var(--hairline-strong) transparent;
+}
+.skill-list th {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  height: 36px;
+  padding: 0 16px;
+  background: var(--color-muted);
+  box-shadow: inset 0 -1px var(--divider);
+  font-size: 12px;
+  font-weight: 500;
+  color: #666;
+}
 .skill-name-cell {
+  position: relative;
   display: flex;
   align-items: center;
   gap: 6px;
   min-width: 0;
 }
-.unread-slot {
-  width: 8px;
-  flex-shrink: 0;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-}
 .unread-dot {
+  position: absolute;
+  left: -12px;
   width: 7px;
   height: 7px;
   border-radius: 50%;
   background: var(--color-skill-unread);
 }
 .skill-row-name {
+  font-size: 14px;
   font-weight: 500;
   letter-spacing: -0.01em;
   color: var(--color-foreground);
@@ -277,7 +301,7 @@ button:disabled { cursor: default; }
 }
 .skill-row-version {
   font-family: var(--font-mono);
-  font-size: 12px;
+  font-size: 11px;
   color: var(--ink-mute);
   font-variant-numeric: tabular-nums;
   flex-shrink: 0;
@@ -292,13 +316,12 @@ button:disabled { cursor: default; }
   font-size: 13px;
   font-weight: 400;
   line-height: 20px;
-  color: var(--color-muted-foreground);
+  color: #666;
 }
 
 .skill-row-time {
-  font-family: var(--font-mono);
   font-size: 12px;
-  color: var(--ink-mute);
+  color: #737373;
   font-variant-numeric: tabular-nums;
 }
 .settings-dialog [data-slot="input"],
