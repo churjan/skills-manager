@@ -147,13 +147,13 @@ export function AiModelEditor({ id, close, saved }: { id?: string; close: () => 
       </Field>
       </FieldGroup>
     </FieldSet>}
-    {tested && !error && <Alert role="status" className="mx-[24px] mb-[20px] text-sm font-medium text-green-700 dark:text-green-400">
-      <Check aria-hidden="true" className="size-4 shrink-0 rounded-full bg-green-700 p-0.5 text-white" strokeWidth={3} />
+    {tested && !error && <Alert role="status" className="mx-6 mb-5 w-auto min-w-0 text-sm font-medium text-green-700 dark:text-green-400">
+      <Check aria-hidden="true" className="size-4 rounded-full bg-green-700 p-0.5 stroke-white" strokeWidth={3} />
       <AlertTitle>模型可用</AlertTitle>
     </Alert>}
-    {error && <Alert id="ai-model-error" variant="destructive" className="mx-[24px] mb-[20px] items-start">
-      <CircleAlert aria-hidden="true" className="mt-0.5 size-4 shrink-0 fill-destructive stroke-background" />
-      <AlertDescription className="text-sm">{error.message}</AlertDescription>
+    {error && <Alert id="ai-model-error" variant="destructive" className="mx-6 mb-5 w-auto min-w-0 items-start">
+      <CircleAlert aria-hidden="true" />
+      <AlertDescription className="wrap-anywhere">{error.message}</AlertDescription>
     </Alert>}
     <DialogFooter className="m-0 flex-row flex-wrap rounded-none border-border/70 bg-background px-6 py-4">
       {settings && <Button variant="outline" className="mr-auto" disabled={working}
