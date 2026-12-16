@@ -44,8 +44,8 @@ export function groupSkillDirectories(skills: Skill[]) {
   return [...groups.entries()]
 }
 
-export function matches(skill: Skill, query: string, summary = "") {
+export function matches(skill: Skill, words: readonly string[], summary = "") {
   const fields = [skill.name, skill.description, summary, skill.directory, skill.target, skill.label, agentSource(skill.label).name]
   const haystack = fields.join(" ").toLowerCase()
-  return query.trim().toLowerCase().split(/\s+/).every(word => haystack.includes(word))
+  return words.every(word => haystack.includes(word))
 }

@@ -689,6 +689,50 @@ fn changes_url(skill: &repository::Tracked) -> Option<String> {
     Some(url.into())
 }
 
+async fn fetch_upstream_time(
+    client: &Client,
+    api_base: &str,
+    skill: &repository::Tracked,
+) -> Result<Option<i64>, SearchError> {
+    let mut url = Url::parse(&format!("{api_base}/repos/{}/commits", skill.repo))
+        .map_err(|_| SearchError::Network)?;
+    url.query_pairs_mut().append_pair("per_page", "1");
+    // Only a skill installed at the repository root follows every commit.
+    if !skill.folder.is_empty() {
+        url.query_pairs_mut().append_pair("path", &skill.folder);
+    }
+    let response = client.get(url).send().await?;
+    if matches!(response.status(), StatusCode::NOT_FOUND | StatusCode::CONFLICT) {
+        return Ok(None);
+    }
+    let commits: serde_json::Value = lookup::checked(response)?.json().await?;
+    Ok(commits
+        .pointer("/0/commit/committer/date")
+        .and_then(|date| chrono::DateTime::parse_from_rfc3339(date.as_str()?).ok())
+        .map(|date| date.timestamp_millis()))
+}
+
+#[tauri::command]
+pub async fn skill_upstream_time(name: String) -> Result<Option<i64>, String> {
+    validate_skill_name(&name)?;
+    let home = dirs::home_dir().ok_or("无法定位用户目录")?;
+    let Some(skill) = repository::installed(&home)
+        .remove(&name)
+        .and_then(|entry| entry.tracked)
+    else {
+        return Ok(None);
+    };
+    let dir = ai::data_dir()?;
+    let _gate = SEARCH_GATE.lock().await;
+    if lookup::load(&dir)?.rate_limit_until > lookup::now() {
+        return Ok(None);
+    }
+    let client = super::client().await.map_err(|_| "无法创建网络连接")?;
+    fetch_upstream_time(&client, "https://api.github.com", &skill)
+        .await
+        .map_err(|err| map_search_error(&dir, err))
+}
+
 /// Open the upstream history of an installed skill so its changes can be reviewed.
 #[tauri::command]
 pub async fn open_skill_changes(name: String) -> Result<(), String> {
@@ -826,6 +870,34 @@ mod tests {
             }
         });
         (format!("http://{addr}"), handle)
+    }
+
+    #[test]
+    fn upstream_time_uses_the_last_commit_for_the_skill_path() {
+        let (base, server) = spawn_mock_github(vec![
+            (
+                "/repos/org/tool/commits?per_page=1&path=skills%2Fmy+skill".into(),
+                "application/json",
+                json!([{"commit": {
+                    "author": {"date": "2020-01-01T00:00:00Z"},
+                    "committer": {"date": "2026-12-14T18:40:00+08:00"}
+                }}]).to_string(),
+            ),
+            ("/repos/org/tool/commits?per_page=1".into(), "application/json", "[]".into()),
+        ]);
+        let client = Client::builder().no_proxy().build().unwrap();
+        let fetch = |folder: &str| {
+            let skill = repository::Tracked {
+                repo: "org/tool".into(),
+                folder: folder.into(),
+                hash: "abc".into(),
+            };
+            tauri::async_runtime::block_on(fetch_upstream_time(&client, &base, &skill)).unwrap()
+        };
+        let expected = chrono::DateTime::parse_from_rfc3339("2026-12-14T10:40:00Z").unwrap();
+        assert_eq!(fetch("skills/my skill"), Some(expected.timestamp_millis()));
+        assert_eq!(fetch(""), None);
+        server.join().unwrap();
     }
 
     #[test]

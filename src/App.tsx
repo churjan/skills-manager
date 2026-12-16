@@ -1,10 +1,12 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react"
+import Highlighter from "react-highlight-words"
 import { invoke, isTauri } from "@tauri-apps/api/core"
 import { ArrowDown, ArrowDownAZ, ChevronRight, Clock, LayoutGrid, RefreshCw, Search, Settings as SettingsIcon, Star, X } from "lucide-react"
 import { Alert } from "@/components/ui/alert"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
+import { Kbd, KbdGroup } from "@/components/ui/kbd"
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible"
 import { Empty, EmptyContent, EmptyDescription } from "@/components/ui/empty"
 import { Sheet, SheetClose, SheetContent, SheetHeader, SheetTitle } from "@/components/ui/sheet"
@@ -13,6 +15,7 @@ import { Toggle } from "@/components/ui/toggle"
 import { IconTooltip } from "@/components/ui/icon-tooltip"
 import { SkillDetail } from "@/pages/SkillDetail"
 import { AgentIcon } from "@/components/AgentIcon"
+import { SkillChangeTime } from "@/components/SkillChangeTime"
 import { agentSource } from "@/lib/agentSources"
 import { SkillUpdateBadge } from "@/components/SkillUpdateBadge"
 import { isUnreadSkill, markSkillSeen, type SeenSkills } from "@/lib/newSkills"
@@ -28,6 +31,7 @@ const initial: Inventory = { skills: [], errors: [] }
 const SEEN_KEY = "seen-new-skills"
 const FAVORITES_KEY = "favorite-skills"
 const FAVORITES_ROOT = "__favorites__"
+const MAX_SOURCE_ICONS = 4
 
 function readSeen(): SeenSkills {
   try {
@@ -61,19 +65,42 @@ function filterByRoot<T extends { favorite: boolean; directories: Skill[] }>(gro
   return groups
 }
 
+function skillSources(directories: Skill[]) {
+  const labels = new Map(directories.map(({ label }) => [agentSource(label).name, label]))
+  return [...labels].sort(([a], [b]) => Number(b === "Agents") - Number(a === "Agents") || a.localeCompare(b))
+}
+
+function SkillNameCell({ directories, name, unread, children }: {
+  directories: Skill[]
+  name: React.ReactNode
+  unread: boolean
+  children: React.ReactNode
+}) {
+  const [hovered, setHovered] = useState(false)
+  const sources = hovered ? skillSources(directories) : []
+  const extraSources = sources.slice(MAX_SOURCE_ICONS)
+
+  return <div className="skill-name-cell" onMouseLeave={() => setHovered(false)}>
+    {unread && <span className="unread-dot" title="新安装，尚未查看" aria-label="新安装，尚未查看" />}
+    <span className="skill-row-name" title={directories[0].name} onMouseEnter={() => setHovered(true)}>{name}</span>
+    {hovered && <span className="flex shrink-0 items-center gap-[5px]">
+      {sources.slice(0, MAX_SOURCE_ICONS).map(([source, label]) => (
+        <IconTooltip key={source} label={source} side="top">
+          <span role="img" aria-label={source}><AgentIcon label={label} className="size-[15px]" /></span>
+        </IconTooltip>
+      ))}
+      {extraSources.length > 0 && (
+        <IconTooltip label={extraSources.map(([source]) => source).join("、")} side="top">
+          <span className="text-xs text-muted-foreground">+{extraSources.length}</span>
+        </IconTooltip>
+      )}
+    </span>}
+    {children}
+  </div>
+}
+
 const filterToggleClass =
   "h-[32px] gap-[6px] border-border bg-white px-[10px] text-[12px] font-medium text-muted-foreground hover:bg-secondary hover:text-foreground data-pressed:bg-secondary data-pressed:text-foreground"
-
-function formatRelativeTime(timestamp: number | null, now: number): string {
-  if (timestamp === null || !Number.isFinite(timestamp) || timestamp <= 0) return "—"
-  const diff = Math.max(0, now - timestamp)
-  if (diff < 60_000) return "刚刚"
-  if (diff < 3_600_000) return `${Math.max(1, Math.floor(diff / 60_000))} 分钟前`
-  if (diff < 86_400_000) return `${Math.floor(diff / 3_600_000)} 小时前`
-  if (diff < 30 * 86_400_000) return `${Math.floor(diff / 86_400_000)} 天前`
-  if (diff < 365 * 86_400_000) return `${Math.floor(diff / (30 * 86_400_000))} 个月前`
-  return new Date(timestamp).toLocaleDateString("zh-CN")
-}
 
 export function App() {
   const [report, setReport] = useState(initial)
@@ -86,6 +113,8 @@ export function App() {
   const [busy, setBusy] = useState(true)
   const [spinning, setSpinning] = useState(false)
   const [query, setQuery] = useState("")
+  const [searchKey, setSearchKey] = useState("")
+  const searchRow = useRef<HTMLTableRowElement>(null)
   const [filterUpdate, setFilterUpdate] = useState(false)
   const [filterUnread, setFilterUnread] = useState(false)
   const [sortOrder, setSortOrder] = useState<SkillSort>(readSkillSort)
@@ -144,6 +173,14 @@ export function App() {
   }, [filterUpdate, clearRecentlyUpdated])
 
   useEffect(() => clearRecentlyUpdated, [clearRecentlyUpdated])
+
+  function switchSource(nextRoot: string) {
+    if (nextRoot === root) return
+    setRoot(nextRoot)
+    setSearchKey("")
+    setFilterUpdate(false)
+    setFilterUnread(false)
+  }
 
   function toggleFavorite(name: string) {
     setFavorites(previous => {
@@ -307,10 +344,6 @@ export function App() {
     const updating = Boolean(lockName && updatingLocks.has(lockName))
     const favorite = favorites.has(skill.name)
     const description = (automatic ? summaries[skill.digest]?.trim() : undefined) || skill.description.trim() || "暂无描述"
-    let latest = -1
-    for (const directory of directories) {
-      latest = Math.max(latest, directory.modifiedAt ?? -1, directory.installedAt ?? -1)
-    }
     return {
       key,
       skill,
@@ -323,16 +356,22 @@ export function App() {
       updating,
       favorite,
       description,
-      latestAt: latest > 0 ? latest : null,
+      lockDirectory,
     }
   }), [allGroups, now, seen, updates, recentlyUpdated, updatingLocks, favorites, automatic, summaries])
 
-  const queryMatchedGroups = useMemo(() => groupItems.filter(item => {
-    if (!query.trim()) return true
-    return item.directories.some(directory =>
-      matches(directory, query, automatic ? summaries[directory.digest] : undefined),
-    )
-  }), [groupItems, query, automatic, summaries])
+  const searchWords = useMemo(() => query.toLowerCase().match(/\S+/g) ?? [], [query])
+  const searching = searchWords.length > 0
+  const queryMatchedGroups = useMemo(() => {
+    if (!searching) return groupItems
+    return groupItems.filter(item => item.directories.some(directory =>
+      matches(directory, searchWords, automatic ? summaries[directory.digest] : undefined),
+    ))
+  }, [groupItems, searching, searchWords, automatic, summaries])
+
+  function highlight(text: string) {
+    return searching ? <Highlighter autoEscape searchWords={searchWords} textToHighlight={text} /> : text
+  }
 
   const dirBaseGroups = useMemo(() => queryMatchedGroups.filter(item => {
     if (!filterUpdate && !filterUnread) return true
@@ -343,19 +382,60 @@ export function App() {
 
   const statusUpdateCount = useMemo(() => statusBaseGroups.filter(item => item.hasUpdate).length, [statusBaseGroups])
   const statusUnreadCount = useMemo(() => statusBaseGroups.filter(item => item.unread).length, [statusBaseGroups])
-  const favoriteCount = useMemo(() => dirBaseGroups.filter(item => item.favorite).length, [dirBaseGroups])
+  const favoriteCount = useMemo(() => queryMatchedGroups.filter(item => item.favorite).length, [queryMatchedGroups])
 
   const sourceCounts = useMemo(() => {
     const counts = new Map<string, number>()
     for (const [path] of sources) counts.set(path, 0)
-    for (const item of dirBaseGroups) {
+    for (const item of queryMatchedGroups) {
       const seenRoots = new Set(item.directories.map(directory => directory.root))
       for (const path of seenRoots) counts.set(path, (counts.get(path) ?? 0) + 1)
     }
     return counts
-  }, [sources, dirBaseGroups])
+  }, [sources, queryMatchedGroups])
 
   const visibleGroups = useMemo(() => filterByRoot(dirBaseGroups, root), [dirBaseGroups, root])
+
+  // Enter defaults to the first match. Only arrow navigation highlights a row.
+  const searchIndex = searching && visibleGroups.length
+    ? Math.max(0, visibleGroups.findIndex(item => item.key === searchKey))
+    : -1
+  const searchResult = visibleGroups[searchIndex]
+
+  useEffect(() => {
+    searchRow.current?.scrollIntoView({ block: "nearest" })
+  }, [query, searchIndex, searchResult?.key])
+
+  function changeQuery(value: string) {
+    setQuery(value)
+    setSearchKey("")
+  }
+
+  function handleSearchKey(event: React.KeyboardEvent<HTMLInputElement | HTMLTableRowElement>, index = searchIndex) {
+    if (event.defaultPrevented || event.target !== event.currentTarget || event.nativeEvent.isComposing
+      || event.keyCode === 229 || event.ctrlKey || event.metaKey || event.altKey || event.shiftKey) return
+    // A fast Escape can reach the search input before the sheet takes focus.
+    if (document.querySelector('[role="dialog"]')) {
+      if (event.key === "Escape") event.preventDefault()
+      return
+    }
+    if (event.key === "Escape" && query) {
+      event.preventDefault()
+      changeQuery("")
+      search.current?.focus()
+      return
+    }
+    if (!searchResult) return
+    if (event.key === "Enter") {
+      event.preventDefault()
+      openGroup(searchResult.key, searchResult.directories)
+    } else if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+      event.preventDefault()
+      const next = visibleGroups[index + (event.key === "ArrowDown" ? 1 : -1)]
+      setSearchKey((next ?? visibleGroups[index]).key)
+      search.current?.focus()
+    }
+  }
 
   const activeGroup = selection ? allGroups.find(([key]) => key === selection) : undefined
   const activeDirectories = activeGroup?.[1]
@@ -419,7 +499,7 @@ export function App() {
     await refresh(false)
   }
 
-  const sortLabel = sortOrder === "modified" ? "最近变更" : "字母顺序"
+  const sortLabel = sortOrder === "modified" ? "本地变更" : "字母顺序"
   const sourceLabel = sources.find(([path]) => path === root)?.[1]
   const sourceName = root === FAVORITES_ROOT ? "收藏" : sourceLabel ? agentSource(sourceLabel).name : "全部"
   const errors = [...(error ? [error] : []), ...report.errors]
@@ -428,13 +508,13 @@ export function App() {
   return <main className="app-shell">
     <nav className="rail" aria-label="按目录浏览">
       <div className="rail-sources">
-        <IconTooltip label={`全部 (${dirBaseGroups.length})`} side="right">
+        <IconTooltip label={`全部 (${queryMatchedGroups.length})`} side="right">
           <Button
             variant="ghost"
             size="icon"
             aria-label="浏览全部技能"
             aria-current={root === "" ? "page" : undefined}
-            onClick={() => setRoot("")}
+            onClick={() => switchSource("")}
           >
             <LayoutGrid />
           </Button>
@@ -448,7 +528,7 @@ export function App() {
               aria-label={"浏览 " + name}
               aria-description={path}
               aria-current={root === path ? "page" : undefined}
-              onClick={() => setRoot(path)}
+              onClick={() => switchSource(path)}
             >
               <AgentIcon label={label} />
             </Button>
@@ -461,7 +541,7 @@ export function App() {
             size="icon"
             aria-label="浏览收藏的技能"
             aria-current={root === FAVORITES_ROOT ? "page" : undefined}
-            onClick={() => setRoot(FAVORITES_ROOT)}
+            onClick={() => switchSource(FAVORITES_ROOT)}
           >
             <Star className={root === FAVORITES_ROOT ? "rail-star-active" : undefined} />
           </Button>
@@ -488,10 +568,14 @@ export function App() {
               ref={search}
               type="search"
               aria-label="搜索技能名称、介绍、路径或目录"
+              aria-controls={visibleGroups.length ? "skill-results" : undefined}
+              aria-activedescendant={searchResult?.key === searchKey ? `skill-result-${searchIndex}` : undefined}
+              aria-describedby={searching ? "search-shortcuts" : undefined}
               title="搜索技能名称、介绍、路径或目录 (Ctrl+F / ⌘F)"
               placeholder="搜索技能"
               value={query}
-              onChange={event => setQuery(event.target.value)}
+              onChange={event => changeQuery(event.target.value)}
+              onKeyDown={handleSearchKey}
             />
           </div>
 
@@ -558,7 +642,7 @@ export function App() {
             <SelectContent align="end" alignItemWithTrigger={false} className="min-w-60">
               <SelectGroup>
                 <SelectLabel>排序方式</SelectLabel>
-                <SelectItem value="modified"><Clock />最近变更<span className="text-xs text-muted-foreground">最近在前</span></SelectItem>
+                <SelectItem value="modified"><Clock />本地变更<span className="text-xs text-muted-foreground">最近在前</span></SelectItem>
                 <SelectItem value="alphabetical"><ArrowDownAZ />字母顺序<span className="text-xs text-muted-foreground">A → Z</span></SelectItem>
               </SelectGroup>
             </SelectContent>
@@ -601,33 +685,35 @@ export function App() {
 
       {visibleGroups.length > 0 ? (
         <div className="skill-list">
-          <Table className="min-w-[560px] text-left">
+          <Table id="skill-results" className="min-w-[560px] text-left">
             <TableHeader>
               <TableRow className="hover:bg-transparent">
                 <TableHead className="w-[320px] max-w-[350px]">技能名称</TableHead>
                 <TableHead className="min-w-[200px]">技能介绍</TableHead>
-                <TableHead className="w-24 text-right">最近变更</TableHead>
+                <TableHead className="w-[144px] text-right">本地变更</TableHead>
               </TableRow>
             </TableHeader>
             <TableBody>
-              {visibleGroups.map(item => (
+              {visibleGroups.map((item, index) => (
                 <TableRow
                   key={item.key}
+                  id={`skill-result-${index}`}
+                  ref={index === searchIndex ? searchRow : undefined}
+                  data-search-active={item.key === searchKey || undefined}
                   tabIndex={0}
                   className="group/row h-[46px] cursor-pointer border-list-divider hover:bg-muted focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring data-[selected=true]:bg-secondary"
                   data-selected={selection === item.key || undefined}
                   onClick={() => openGroup(item.key, item.directories)}
                   onKeyDown={event => {
+                    if (event.target !== event.currentTarget) return
                     if (event.key === "Enter" || event.key === " ") {
                       event.preventDefault()
                       openGroup(item.key, item.directories)
-                    }
+                    } else handleSearchKey(event, index)
                   }}
                 >
-                  <TableCell className="px-[16px] py-[10px]">
-                    <div className="skill-name-cell">
-                      {item.unread && <span className="unread-dot" title="新安装，尚未查看" aria-label="新安装，尚未查看" />}
-                      <span className="skill-row-name" title={item.skill.name}>{item.skill.name}</span>
+                  <TableCell className="max-w-0 px-[16px] py-[10px]">
+                    <SkillNameCell directories={item.directories} name={highlight(item.skill.name)} unread={item.unread}>
                       {item.skill.version && <span className="skill-row-version">v{item.skill.version}</span>}
                       <SkillUpdateBadge update={item.update} justUpdated={item.justUpdated} updating={item.updating} />
                       <IconTooltip label={item.favorite ? "取消收藏" : "收藏"} side="top">
@@ -647,18 +733,13 @@ export function App() {
                           <Star />
                         </Toggle>
                       </IconTooltip>
-                    </div>
+                    </SkillNameCell>
                   </TableCell>
                   <TableCell className="col-desc px-[16px] py-[10px] text-[13px] whitespace-normal">
-                    <p className="skill-row-desc" title={item.description}>{item.description}</p>
+                    <p className="skill-row-desc" title={item.description}>{highlight(item.description)}</p>
                   </TableCell>
                   <TableCell className="col-time px-[16px] py-[10px] text-right text-[13px]">
-                    <span
-                      className="skill-row-time"
-                      title={item.latestAt ? new Date(item.latestAt).toLocaleString("zh-CN") : undefined}
-                    >
-                      {formatRelativeTime(item.latestAt, now)}
-                    </span>
+                    <SkillChangeTime directories={item.directories} tracked={item.lockDirectory} now={now} />
                   </TableCell>
                 </TableRow>
               ))}
@@ -680,12 +761,21 @@ export function App() {
           </EmptyDescription>
           {hasFilters && (
             <EmptyContent>
-              <Button variant="outline" size="sm" onClick={() => { setQuery(""); setRoot(""); setFilterUpdate(false); setFilterUnread(false) }}>
+              <Button variant="outline" size="sm" onClick={() => { changeQuery(""); setRoot(""); setFilterUpdate(false); setFilterUnread(false) }}>
                 重置筛选
               </Button>
             </EmptyContent>
           )}
         </Empty>
+      )}
+      {searching && (
+        <div id="search-shortcuts" className="search-shortcuts">
+          {searchResult && <>
+            <span><KbdGroup><Kbd>↑</Kbd><Kbd>↓</Kbd></KbdGroup>选择</span>
+            <span><Kbd>Enter</Kbd>查看详情</span>
+          </>}
+          <span><Kbd>Esc</Kbd>清空搜索</span>
+        </div>
       )}
     </section>
 

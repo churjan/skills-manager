@@ -140,6 +140,7 @@ fn main() {
             repository_search::find_github_repository,
             repository_search::load_repository_lookups,
             repository_search::updates::check_skill_updates,
+            repository_search::updates::skill_upstream_time,
             repository_search::updates::update_skill,
             repository_search::updates::open_skill_changes,
             delete::inspect_delete_warnings,

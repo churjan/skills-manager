@@ -7,15 +7,14 @@ export function useSkillClock(skills: Skill[]) {
   const [now, setNow] = useState(Date.now)
   useEffect(() => {
     const update = () => setNow(Date.now())
-    let next = Infinity
+    let next = now + 60_000
     for (const { installedAt } of skills) {
       if (installedAt === null || !Number.isFinite(installedAt) || installedAt <= 0) continue
       for (const boundary of [installedAt, installedAt + NEW_SKILL_DURATION]) {
         if (boundary > now) next = Math.min(next, boundary)
       }
     }
-    const timer = Number.isFinite(next)
-      ? window.setTimeout(update, Math.max(0, Math.min(next - Date.now() + 1, 2_147_483_647))) : undefined
+    const timer = window.setTimeout(update, Math.max(0, next - Date.now() + 1))
     window.addEventListener("focus", update)
     document.addEventListener("visibilitychange", update)
     return () => {
