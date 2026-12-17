@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import Highlighter from "react-highlight-words"
+import githubIcon from "@lobehub/icons-static-svg/icons/github.svg"
 import { invoke, isTauri } from "@tauri-apps/api/core"
 import { ArrowDown, ArrowDownAZ, ChevronRight, Clock, LayoutGrid, List, ListTree, RefreshCw, Search, Settings as SettingsIcon, Star, X } from "lucide-react"
 import { Alert } from "@/components/ui/alert"
@@ -16,6 +17,7 @@ import { Toggle } from "@/components/ui/toggle"
 import { IconTooltip } from "@/components/ui/icon-tooltip"
 import { SkillDetail } from "@/pages/SkillDetail"
 import { AgentIcon } from "@/components/AgentIcon"
+import { RepositoryAvatar } from "@/components/RepositoryAvatar"
 import { RepositoryRow } from "@/components/RepositoryRow"
 import { SkillChangeTime } from "@/components/SkillChangeTime"
 import { agentSource } from "@/lib/agentSources"
@@ -24,7 +26,7 @@ import { isUnreadSkill, markSkillSeen, type SeenSkills } from "@/lib/newSkills"
 import { useSkillClock } from "@/hooks/useSkillClock"
 import { groupSkillDirectories, hasUpdate, matches, type Inventory, type Skill, type SkillUpdate } from "@/lib/model"
 import { AiSettings } from "@/pages/AiSettings"
-import { findRepository, hydrateRepositoryLookups, retainRepositoryLookups, type RepositoryLookupCache } from "@/lib/repositories"
+import { acceptRepositoryCorrections, findRepository, hydrateRepositoryLookups, retainRepositoryLookups, type RepositoryCorrection, type RepositoryLookupCache } from "@/lib/repositories"
 import type { SettingsView } from "@/lib/aiModels"
 import { compareSkills, readSkillSort, saveSkillSort, type SkillSort } from "@/lib/skillSort"
 import { buildSkillList, repositorySlug } from "@/lib/skillGroups"
@@ -74,8 +76,9 @@ function skillSources(directories: Skill[]) {
   return [...labels].sort(([a], [b]) => Number(b === "Agents") - Number(a === "Agents") || a.localeCompare(b))
 }
 
-function SkillNameCell({ directories, name, unread, children }: {
+function SkillNameCell({ directories, repository, name, unread, children }: {
   directories: Skill[]
+  repository: string | null
   name: React.ReactNode
   unread: boolean
   children: React.ReactNode
@@ -86,6 +89,7 @@ function SkillNameCell({ directories, name, unread, children }: {
 
   return <div className="skill-name-cell" onMouseLeave={() => setHovered(false)}>
     {unread && <span className="unread-dot" title="新安装，尚未查看" aria-label="新安装，尚未查看" />}
+    {repository && <RepositoryAvatar owner={repository.split("/")[0]} fallback={<img src={githubIcon} alt="" />} />}
     <span className="skill-row-name" title={directories[0].name} onMouseEnter={() => setHovered(true)}>{name}</span>
     {hovered && <span className="flex shrink-0 items-center gap-[5px]">
       {sources.slice(0, MAX_SOURCE_ICONS).map(([source, label]) => (
@@ -218,6 +222,13 @@ export function App() {
 
   async function checkRepositories(skills: Skill[]) {
     const pass = ++repositoryPass.current
+    const corrections = await invoke<RepositoryCorrection[]>("reconcile_repositories").catch(() => [])
+    if (pass !== repositoryPass.current) return
+    if (corrections.length) {
+      const correct = acceptRepositoryCorrections(corrections)
+      skills = skills.map(correct)
+      setReport(current => ({ ...current, skills: current.skills.map(correct) }))
+    }
     const visited = new Set<string>()
     for (const skill of skills) {
       if (pass !== repositoryPass.current) break
@@ -225,6 +236,7 @@ export function App() {
       visited.add(skill.digest)
       try {
         const result = await findRepository(skill.directory, skill.digest)
+        if (pass !== repositoryPass.current) break
         if (result.status === "found") rememberRepository(skill.digest, result.url)
         if (result.status === "rateLimited") break
       } catch { /* Continue with other skills if this lookup fails. */ }
@@ -772,7 +784,12 @@ export function App() {
                   }}
                 >
                   <TableCell className="max-w-0 px-[16px] py-[10px]">
-                    <SkillNameCell directories={item.directories} name={highlight(item.skill.name)} unread={item.unread}>
+                    <SkillNameCell
+                      directories={item.directories}
+                      repository={nested ? null : item.repository}
+                      name={highlight(item.skill.name)}
+                      unread={item.unread}
+                    >
                       {item.skill.version && <span className="skill-row-version">v{item.skill.version}</span>}
                       <SkillUpdateBadge update={item.update} justUpdated={item.justUpdated} updating={item.updating} />
                       <IconTooltip label={item.favorite ? "取消收藏" : "收藏"} side="top">

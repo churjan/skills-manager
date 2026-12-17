@@ -121,3 +121,35 @@ test("concurrent callers share handled IPC failure without rejected promises", a
   assert.equal(calls.length, 1)
   assert.equal(api.repositoryLookup("shared").status, "error")
 })
+
+test("a correction replaces stale results only for the scanned installation", async () => {
+  const url = "https://github.com/author/skills"
+  const copy = "https://github.com/collection/skills"
+  const { api, calls } = store(async () => ({ status: "found", url: copy }))
+  await api.findRepository("a", "shared")
+  api.hydrateRepositoryLookups({ entries: { missing: { status: "missing", retryAt: 500 } }, rateLimitUntil: 0 })
+  const correct = api.acceptRepositoryCorrections([
+    { directory: "a", digest: "shared", url },
+    { directory: "c", digest: "missing", url },
+  ])
+  const scanned = { directory: "a", digest: "shared", repository: copy, lockName: null }
+  const changed = { ...scanned, digest: "edited" }
+  const declared = { ...scanned, directory: "b", lockName: "demo" }
+  assert.equal(correct(scanned).repository, url)
+  assert.equal(correct(changed), changed)
+  assert.equal(correct(declared), declared)
+  assert.equal((await api.findRepository("a", "shared")).url, url)
+  assert.equal((await api.findRepository("c", "missing")).url, url)
+  assert.equal(calls.length, 1)
+})
+
+test("late detail lookups cannot replace a newer batch correction", async () => {
+  let complete
+  const { api } = store(() => new Promise(resolve => { complete = resolve }))
+  const lookup = api.findRepository("a", "id")
+  const url = "https://github.com/author/skills"
+  api.acceptRepositoryCorrections([{ directory: "a", digest: "id", url }])
+  complete({ status: "missing", retryAt: 500 })
+  assert.equal((await lookup).url, url)
+  assert.equal(api.repositoryLookup("id").url, url)
+})

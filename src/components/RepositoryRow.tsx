@@ -1,6 +1,7 @@
 import githubIcon from "@lobehub/icons-static-svg/icons/github.svg"
-import { ChevronRight, Folder } from "lucide-react"
+import { ChevronRight } from "lucide-react"
 import Highlighter from "react-highlight-words"
+import { RepositoryAvatar } from "@/components/RepositoryAvatar"
 import { SkillChangeTime } from "@/components/SkillChangeTime"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
@@ -45,7 +46,7 @@ export function RepositoryRow({ repository, expanded, items, searchWords, now, o
         title={`${repository} · ${status}`}
       >
         <ChevronRight data-icon="inline-start" className="group-aria-expanded/button:rotate-90" />
-        <Folder />
+        <RepositoryAvatar owner={owner} />
         <span className="truncate">{highlight(name)}</span>
         <Badge variant="secondary" className="repository-count">{items.length}</Badge>
         {!expanded && unread > 0 && <span className="unread-dot" aria-hidden="true" />}

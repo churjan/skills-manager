@@ -51,6 +51,12 @@ Available for **Windows** as an installer and a portable executable. Both run wi
 
 After adding or removing skills, click the refresh button at the top right of the skill list to scan again. To update the app, close it and run the new installer or replace the portable `skills-manager.exe`.
 
+### How Skills Manager identifies repositories
+
+Skills Manager first checks the skill's metadata, installation record, and local Git remote. When these provide no source, it queries skills.sh and GitHub in the background. It compares file hashes across known repositories and verifies attribution and migration links against the skill content. Exact matches take priority over similar versions. If several candidates remain equally likely, the app keeps the previous grouping or lists the skill separately.
+
+Repository discovery requires no AI model or API key. Queries use skill names and repository addresses. File comparisons run locally. Rescanning rechecks cached results in batches and can correct groups and repository links without changing `.skill-lock.json` or the source used for updates.
+
 ## Generate Chinese summaries
 
 **To automatically generate short Chinese skill descriptions, first configure your own AI model and API key.**

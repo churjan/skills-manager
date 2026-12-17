@@ -419,6 +419,9 @@ button:disabled { cursor: default; }
   max-width: 100%;
   min-width: 0;
 }
+.skill-name-cell > [data-slot="avatar"] {
+  margin-right: 2px;
+}
 .unread-dot {
   width: 6px;
   height: 6px;

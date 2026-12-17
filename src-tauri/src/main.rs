@@ -14,6 +14,7 @@ use tauri::{AppHandle, Manager};
 #[derive(Default)]
 struct Session {
     entries: Mutex<HashMap<PathBuf, delete::ScannedEntry>>,
+    repository_plan: Mutex<std::sync::Arc<repository_search::reconcile::Plan>>,
 }
 
 #[tauri::command]
@@ -27,6 +28,9 @@ async fn scan_skills(app: AppHandle) -> Result<Inventory, String> {
                 result.errors.push(format!("无法清理技能缓存：{message}"));
             }
         }
+        // Capture only skills without an authoritative local source, before
+        // inferred URLs are applied for instant, offline display.
+        let plan = repository_search::reconcile::Plan::new(&result.skills);
         repository_search::apply_cached_repositories(&mut result.skills);
         *session.entries.lock().map_err(|e| e.to_string())? = result
             .skills
@@ -43,6 +47,7 @@ async fn scan_skills(app: AppHandle) -> Result<Inventory, String> {
                 )
             })
             .collect();
+        *session.repository_plan.lock().map_err(|e| e.to_string())? = plan.into();
         Ok(result)
     })
     .await
@@ -138,6 +143,7 @@ fn main() {
             open_directory,
             open_github_repository,
             repository_search::find_github_repository,
+            repository_search::reconcile::reconcile_repositories,
             repository_search::load_repository_lookups,
             repository_search::updates::check_skill_updates,
             repository_search::updates::skill_upstream_time,

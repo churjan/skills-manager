@@ -1,5 +1,6 @@
 import { useSyncExternalStore } from "react"
 import { invoke } from "@tauri-apps/api/core"
+import type { Skill } from "./model"
 
 export type RepositoryLookup =
   | { status: "found"; url: string }
@@ -9,6 +10,25 @@ export type RepositoryLookup =
 export interface RepositoryLookupCache {
   entries: Record<string, RepositoryLookup>
   rateLimitUntil: number
+}
+
+export interface RepositoryCorrection {
+  directory: string
+  digest: string
+  url: string
+}
+
+export function acceptRepositoryCorrections(changes: RepositoryCorrection[]) {
+  const byDirectory = new Map(changes.map(change => [change.directory, change]))
+  for (const { digest, url } of changes) {
+    recent.set(digest, { status: "found", url })
+  }
+  notify()
+  return (skill: Skill): Skill => {
+    const change = byDirectory.get(skill.directory)
+    if (!change || change.digest !== skill.digest || skill.repository === change.url) return skill
+    return { ...skill, repository: change.url }
+  }
 }
 
 const idle: RepositoryLookup = { status: "idle" }
@@ -59,13 +79,14 @@ export async function findRepository(directory: string, digest: string, force = 
   if ("retryAt" in cached && cached.retryAt * 1000 > Date.now()
     && (cached.status === "rateLimited" || !force)) return cached
 
-  const request = invoke<RepositoryLookup>("find_github_repository", { directory, id: digest, force }).then(result => {
-    recent.set(digest, result)
-    if (result.status === "rateLimited") rateLimit = result
-    return result
-  }).catch(() => {
+  const request = invoke<RepositoryLookup>("find_github_repository", { directory, id: digest, force }).catch(() => {
     // IPC/file errors remain retryable without breaking the local skill preview.
     const result: RepositoryLookup = { status: "error", retryAt: Math.floor(Date.now() / 1000) + 5 * 60 }
+    return result
+  }).then(result => {
+    if (result.status === "rateLimited") rateLimit = result
+    const verified = recent.get(digest)
+    if (verified?.status === "found") return verified
     recent.set(digest, result)
     return result
   }).finally(() => {

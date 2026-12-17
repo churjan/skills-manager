@@ -8,7 +8,10 @@ use std::{
 };
 use tauri::State;
 
+mod hints;
 pub mod lookup;
+pub mod reconcile;
+mod trees;
 pub mod updates;
 use lookup::{Lookup, SearchError};
 
@@ -84,38 +87,55 @@ fn matches_version(expected: &str, remote: &str) -> bool {
         && shared * 100 >= 30 * local.len().max(upstream.len())
 }
 
-async fn matches_file(
+async fn raw_text(
     client: &Client,
-    url: Url,
-    expected: &str,
-    indexed: bool,
-) -> Result<bool, SearchError> {
+    slug: &str,
+    branch: &str,
+    path: &[&str],
+) -> Result<Option<String>, SearchError> {
+    let Some((owner, project)) = slug.split_once('/') else {
+        return Ok(None);
+    };
+    let mut url = Url::parse("https://raw.githubusercontent.com").unwrap();
+    url.path_segments_mut()
+        .unwrap()
+        .extend([owner, project, branch])
+        .extend(path);
     let response = client.get(url).send().await?;
     if response.status() == StatusCode::NOT_FOUND {
-        return Ok(false);
+        return Ok(None);
     }
     let mut response = lookup::checked(response)?;
     let mut bytes = Vec::new();
     while let Some(chunk) = response.chunk().await? {
         if bytes.len() + chunk.len() > 2 * 1024 * 1024 {
-            return Ok(false);
+            return Ok(None);
         }
         bytes.extend_from_slice(&chunk);
     }
-    Ok(std::str::from_utf8(&bytes).is_ok_and(|text| {
-        if indexed {
-            matches_version(expected, text)
-        } else {
-            normalized(text) == expected
-        }
-    }))
+    Ok(String::from_utf8(bytes).ok())
 }
 
 fn author_handle(text: &str) -> Option<String> {
     let text = normalized(text);
     let front = text.strip_prefix("---\n")?.split_once("\n---")?.0;
     let fields: serde_yaml::Value = serde_yaml::from_str(front).ok()?;
-    let profile = Url::parse(fields.get("metadata")?.get("x")?.as_str()?).ok()?;
+    let metadata = fields.get("metadata");
+    if let Some(author) = fields
+        .get("author")
+        .or_else(|| metadata?.get("author"))
+        .and_then(|v| v.as_str())
+    {
+        let handle = author.trim().trim_start_matches('@');
+        if !handle.is_empty()
+            && handle
+                .bytes()
+                .all(|c| c.is_ascii_alphanumeric() || c == b'-')
+        {
+            return Some(handle.to_owned());
+        }
+    }
+    let profile = Url::parse(metadata?.get("x")?.as_str()?).ok()?;
     if !matches!(profile.host_str(), Some("x.com" | "twitter.com")) {
         return None;
     }
@@ -130,46 +150,115 @@ async fn index_candidates(client: &Client, name: &str) -> Result<Vec<IndexedSkil
         .append_pair("limit", "12");
     let response = client.get(url).send().await?;
     let mut results: SkillIndex = lookup::checked(response)?.json().await?;
-    results.skills.retain(|entry| {
-        entry.skill_id == name
-            && repository::github_url(&format!("https://github.com/{}", entry.source)).is_some()
-    });
+    results
+        .skills
+        .retain(|entry| entry.skill_id == name && canonical_url(&entry.source).is_some());
     results
         .skills
         .sort_by_key(|entry| std::cmp::Reverse(entry.installs));
     Ok(results.skills)
 }
 
-async fn verified(
+fn canonical_url(slug: &str) -> Option<String> {
+    let url = format!("https://github.com/{slug}");
+    repository::github_url(&url).filter(|canonical| canonical == &url)
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Match {
+    url: String,
+    exact: bool,
+    attributed: bool,
+}
+
+// The same repository may occur via an old index entry and several copies.
+// Count it once. Do not let an early fuzzy hit outrank a later exact match.
+fn best_match(matches: Vec<Match>, preferred_owner: Option<&str>) -> Option<Match> {
+    let score = |m: &Match| {
+        let by_author = preferred_owner.is_some_and(|a| {
+            m.url
+                .split('/')
+                .nth(3)
+                .is_some_and(|o| o.eq_ignore_ascii_case(a))
+        });
+        (m.exact, m.attributed, by_author)
+    };
+    let best = matches.iter().max_by_key(|m| score(m))?;
+    if matches
+        .iter()
+        .any(|m| score(m) == score(best) && !m.url.eq_ignore_ascii_case(&best.url))
+    {
+        return None;
+    }
+    Some(best.clone())
+}
+
+async fn verify_file(
     client: &Client,
-    repo: &Candidate,
+    slug: &str,
+    branch: &str,
     name: &str,
     expected: &str,
     indexed: bool,
-) -> Result<bool, SearchError> {
-    if repo.fork {
-        return Ok(false);
-    }
-    let Some((owner, project)) = repo.full_name.split_once('/') else {
-        return Ok(false);
-    };
+) -> Result<Option<(bool, Option<String>)>, SearchError> {
     for path in [
-        vec!["skills", name, "SKILL.md"],
-        vec![".agents", "skills", name, "SKILL.md"],
-        vec!["skills", ".curated", name, "SKILL.md"],
-        vec!["SKILL.md"],
-        vec![name, "SKILL.md"],
+        &["skills", name, "SKILL.md"][..],
+        &[".agents", "skills", name, "SKILL.md"],
+        &["skills", ".curated", name, "SKILL.md"],
+        &["SKILL.md"],
+        &[name, "SKILL.md"],
     ] {
-        let mut url = Url::parse("https://raw.githubusercontent.com").unwrap();
-        url.path_segments_mut()
-            .unwrap()
-            .extend([owner, project, &repo.default_branch])
-            .extend(path);
-        if matches_file(client, url, expected, indexed).await? {
-            return Ok(true);
+        if let Some(text) = raw_text(client, slug, branch, path).await? {
+            let exact = normalized(&text) == expected;
+            if exact || (indexed && matches_version(expected, &text)) {
+                return Ok(Some((exact, hints::declared_source(&text))));
+            }
         }
     }
-    Ok(false)
+    Ok(None)
+}
+
+// Follow at most two hops: a copy may credit the old location, whose README
+// points to the new one. Neither a link nor a matching name alone is evidence.
+async fn trace(
+    client: &Client,
+    start: &str,
+    branch: &str,
+    name: &str,
+    expected: &str,
+    indexed: bool,
+) -> Result<Option<Match>, SearchError> {
+    let mut url = start.to_owned();
+    let mut visited = HashSet::new();
+    let mut best: Option<Match> = None;
+    for depth in 0..=2 {
+        if !visited.insert(url.to_ascii_lowercase()) {
+            break;
+        }
+        let Some(slug) = url.strip_prefix("https://github.com/") else {
+            break;
+        };
+        let branch = if depth == 0 { branch } else { "HEAD" };
+        let next = match verify_file(client, slug, branch, name, expected, indexed).await? {
+            Some((exact, source)) => {
+                if exact || best.as_ref().is_none_or(|m| !m.exact) {
+                    best = Some(Match {
+                        url: url.clone(),
+                        exact,
+                        attributed: depth > 0,
+                    });
+                }
+                source
+            }
+            None if indexed && depth < 2 => raw_text(client, slug, branch, &["README.md"])
+                .await?
+                .and_then(|readme| hints::moved_repository(&url, &readme)),
+            None => None,
+        };
+        let Some(next) = next else { break };
+        url = next;
+    }
+    Ok(best)
 }
 
 async fn client() -> Result<Client, SearchError> {
@@ -181,14 +270,17 @@ async fn client() -> Result<Client, SearchError> {
         .build()?)
 }
 
-async fn discover(name: &str, text: &str) -> Result<Option<String>, SearchError> {
-    if name.is_empty()
-        || name.len() > 100
-        || !name
+fn valid_name(name: &str) -> bool {
+    !name.is_empty()
+        && name.len() <= 100
+        && name
             .chars()
             .all(|c| c.is_alphanumeric() || "-_.".contains(c))
-        || matches!(name, "." | "..")
-    {
+        && !matches!(name, "." | "..")
+}
+
+async fn discover(name: &str, text: &str) -> Result<Option<String>, SearchError> {
+    if !valid_name(name) {
         return Ok(None);
     }
     let client = client().await?;
@@ -198,9 +290,9 @@ async fn discover(name: &str, text: &str) -> Result<Option<String>, SearchError>
         Err(error @ SearchError::RateLimited(_)) => return Err(error),
         Err(_) => (Vec::new(), true),
     };
-    let mut matched = None;
+    let mut matches = Vec::new();
     let mut checked = HashSet::new();
-    for (i, entry) in indexed.iter().take(3).enumerate() {
+    for entry in indexed.iter().take(3) {
         let response = client
             .get(format!("https://api.github.com/repos/{}", entry.source))
             .send()
@@ -209,65 +301,46 @@ async fn discover(name: &str, text: &str) -> Result<Option<String>, SearchError>
             continue;
         }
         let repo: Candidate = lookup::checked(response)?.json().await?;
-        checked.insert(repo.full_name.clone());
-        let Some(url) = repository::github_url(&format!("https://github.com/{}", repo.full_name))
-        else {
+        let Some(url) = canonical_url(&repo.full_name) else {
             continue;
         };
-        if verified(&client, &repo, name, &expected, true).await? {
-            // Only prefer the leading index entry when the file also matches and
-            // the next same-name entry is substantially less established.
-            if i == 0
-                && indexed
-                    .get(1)
-                    .is_none_or(|next| entry.installs >= next.installs.max(1).saturating_mul(10))
-            {
-                return Ok(Some(url));
-            }
-            if matched.is_some() {
-                return Ok(None);
-            }
-            matched = Some(url);
-        }
-    }
-    if matched.is_some() {
-        return Ok(matched);
-    }
-    let query = format!("{name} in:name,description fork:false");
-    let mut search = Url::parse("https://api.github.com/search/repositories").unwrap();
-    search
-        .query_pairs_mut()
-        .append_pair("q", &query)
-        .append_pair("per_page", "3");
-    let response = client.get(search).send().await?;
-    let results: SearchResults = lookup::checked(response)?.json().await?;
-    let author = author_handle(text);
-    let mut ambiguous = false;
-    for candidate in results.items {
-        if checked.contains(&candidate.full_name) {
+        if repo.fork || !checked.insert(repo.full_name.to_ascii_lowercase()) {
             continue;
         }
-        let Some(repo) =
-            repository::github_url(&format!("https://github.com/{}", candidate.full_name))
-        else {
-            continue;
-        };
-        if verified(&client, &candidate, name, &expected, false).await? {
-            let owner = candidate.full_name.split('/').next().unwrap_or_default();
-            if author
-                .as_deref()
-                .is_some_and(|handle| handle.eq_ignore_ascii_case(owner))
-            {
-                return Ok(Some(repo));
-            }
-            ambiguous |= matched.is_some();
-            matched = Some(repo);
+        if let Some(hit) = trace(&client, &url, &repo.default_branch, name, &expected, true).await?
+        {
+            matches.push(hit);
         }
     }
-    if matched.is_none() && index_failed {
+    // The broader GitHub search can only supply exact matches. Avoid it when
+    // the index already gave an exact match, even if the result is ambiguous.
+    if !matches.iter().any(|m| m.exact) {
+        let query = format!("{name} in:name,description fork:false");
+        let mut search = Url::parse("https://api.github.com/search/repositories").unwrap();
+        search
+            .query_pairs_mut()
+            .append_pair("q", &query)
+            .append_pair("per_page", "3");
+        let response = client.get(search).send().await?;
+        let results: SearchResults = lookup::checked(response)?.json().await?;
+        for repo in results.items {
+            let Some(url) = canonical_url(&repo.full_name) else {
+                continue;
+            };
+            if repo.fork || !checked.insert(repo.full_name.to_ascii_lowercase()) {
+                continue;
+            }
+            if let Some(hit) =
+                trace(&client, &url, &repo.default_branch, name, &expected, false).await?
+            {
+                matches.push(hit);
+            }
+        }
+    }
+    if matches.is_empty() && index_failed {
         return Err(SearchError::Network);
     }
-    Ok(if ambiguous { None } else { matched })
+    Ok(best_match(matches, author_handle(text).as_deref()).map(|m| m.url))
 }
 
 #[tauri::command]
@@ -312,6 +385,32 @@ pub async fn find_github_repository(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn prefer_exact_sources_over_popular_copies_and_reject_equal_ties() {
+        let hit = |url: &str, exact, attributed| Match {
+            url: format!("https://github.com/{url}"),
+            exact,
+            attributed,
+        };
+        let original = hit("author/skills", true, false);
+        let copy = hit("collection/skills", false, true);
+        assert_eq!(
+            best_match(vec![copy, original.clone()], Some("collection")),
+            Some(original.clone())
+        );
+        let identical = hit("another/skills", true, false);
+        assert!(best_match(vec![original.clone(), identical.clone()], None).is_none());
+        assert_eq!(
+            best_match(vec![identical.clone(), original.clone()], Some("Author")),
+            Some(original.clone())
+        );
+        let traced = hit("author/skills", true, true);
+        assert_eq!(
+            best_match(vec![original, identical, traced.clone()], None),
+            Some(traced)
+        );
+    }
 
     #[test]
     fn indexed_versions_need_matching_names_and_distinctive_body_content() {

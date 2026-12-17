@@ -10,8 +10,10 @@ import { Button } from "@/components/ui/button"
 import { Spinner } from "@/components/ui/spinner"
 import { DeleteSkillDialog } from "@/components/DeleteSkillDialog"
 import { AgentIcon } from "@/components/AgentIcon"
+import { RepositoryAvatar } from "@/components/RepositoryAvatar"
 import { SkillTypeBadge } from "@/components/SkillTypeBadge"
 import { agentSource } from "@/lib/agentSources"
+import { repositorySlug } from "@/lib/skillGroups"
 import type { Skill, SkillUpdate } from "@/lib/model"
 import { findRepository, useRepositoryLookup } from "@/lib/repositories"
 
@@ -168,6 +170,9 @@ export function SkillDetail({
     }
   }
   const multiple = directories.length > 1
+  const sources = !skill.repository && repository ? [...directories, { repository }] : directories
+  const owner = repositorySlug(sources)?.split("/")[0]
+  const sourceIcon = multiple ? null : <AgentIcon label={skill.label} className="size-full" />
   const targets = new Map<string, Skill[]>()
   for (const directory of directories) {
     const group = targets.get(directory.target)
@@ -193,8 +198,10 @@ export function SkillDetail({
   return <article className="detail" aria-label="Skill 详情">
     <div className="summary">
       <header className="flex items-center justify-between gap-3">
-        <div className="skill-title min-w-0 flex-1">{!multiple && <AgentIcon label={skill.label} />}<h2>{skill.name}</h2>
-        {skill.version && <span className="relative top-0.5 text-sm text-muted-foreground tabular-nums" title="SKILL.md 中标注的版本">v{skill.version}</span>}
+        <div className="skill-title min-w-0 flex-1">
+          {owner ? <RepositoryAvatar owner={owner} fallback={sourceIcon} /> : sourceIcon}
+          <h2>{skill.name}</h2>
+          {skill.version && <span className="relative top-0.5 text-sm text-muted-foreground tabular-nums" title="SKILL.md 中标注的版本">v{skill.version}</span>}
         </div>
         <div className="ml-auto flex max-w-1/2 shrink-0 items-center justify-end gap-2">
           {!repository && querying && <span className="text-muted-foreground" role="status" aria-label="正在查找仓库">

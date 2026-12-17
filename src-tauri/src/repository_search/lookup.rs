@@ -29,6 +29,10 @@ pub enum Lookup {
 pub struct LookupCache {
     pub entries: BTreeMap<String, Lookup>,
     pub rate_limit_until: u64,
+    #[serde(default)]
+    version: u8,
+    #[serde(default)]
+    pub review_after: BTreeMap<String, u64>,
 }
 
 pub fn now() -> u64 {
@@ -39,7 +43,16 @@ pub fn now() -> u64 {
 }
 
 pub fn load(dir: &Path) -> Result<LookupCache, String> {
-    ai::read_json(dir, LOOKUPS)
+    let mut cache: LookupCache = ai::read_json(dir, LOOKUPS)?;
+    // Old misses predate source tracing. Retry once without discarding successes,
+    // transient error cooldowns, or GitHub's global rate-limit deadline.
+    if cache.version == 0 {
+        cache
+            .entries
+            .retain(|_, v| !matches!(v, Lookup::Missing { .. }));
+        cache.version = 1;
+    }
+    Ok(cache)
 }
 
 pub fn cached(dir: &Path, id: &str, force: bool, now: u64) -> Result<Option<Lookup>, String> {
@@ -68,20 +81,47 @@ pub fn cached(dir: &Path, id: &str, force: bool, now: u64) -> Result<Option<Look
 }
 
 pub fn store(dir: &Path, id: &str, result: &Lookup, still_installed: bool) -> Result<(), String> {
+    if let Lookup::Found { url } = result {
+        if still_installed {
+            store_verified(
+                dir,
+                &BTreeMap::from([(id.to_owned(), url.clone())]),
+                &BTreeMap::new(),
+            )?;
+        }
+        return Ok(());
+    }
     let _lock = ai::lock_file(dir, "repositories.lock")?;
     let mut cache = load(dir)?;
     if let Lookup::RateLimited { retry_at } = result {
         cache.rate_limit_until = cache.rate_limit_until.max(*retry_at);
     }
     if still_installed {
-        if let Lookup::Found { url } = result {
-            let mut successes: super::Cache = ai::read_json(dir, super::CACHE)?;
-            successes.insert(id.to_owned(), url.clone());
-            ai::write_json(dir, super::CACHE, &successes)?;
+        cache.entries.insert(id.to_owned(), result.clone());
+    }
+    ai::write_json(dir, LOOKUPS, &cache)
+}
+
+pub(super) fn store_verified(
+    dir: &Path,
+    verified: &super::Cache,
+    deferred: &BTreeMap<String, u64>,
+) -> Result<(), String> {
+    if verified.is_empty() && deferred.is_empty() {
+        return Ok(());
+    }
+    let _lock = ai::lock_file(dir, "repositories.lock")?;
+    let mut cache = load(dir)?;
+    cache.review_after.extend(deferred.clone());
+    if !verified.is_empty() {
+        let mut successes: super::Cache = ai::read_json(dir, super::CACHE)?;
+        let next_review = now() + MISSING_TTL;
+        for (id, url) in verified {
+            successes.insert(id.clone(), url.clone());
             cache.entries.remove(id);
-        } else {
-            cache.entries.insert(id.to_owned(), result.clone());
+            cache.review_after.insert(id.clone(), next_review);
         }
+        ai::write_json(dir, super::CACHE, &successes)?;
     }
     ai::write_json(dir, LOOKUPS, &cache)
 }
@@ -92,9 +132,12 @@ pub fn prune(dir: &Path, active: &HashSet<&str>) -> Result<(), String> {
     }
     let _lock = ai::lock_file(dir, "repositories.lock")?;
     let mut cache = load(dir)?;
-    let before = cache.entries.len();
+    let before = cache.entries.len() + cache.review_after.len();
     cache.entries.retain(|id, _| active.contains(id.as_str()));
-    if cache.entries.len() != before {
+    cache
+        .review_after
+        .retain(|id, _| active.contains(id.as_str()));
+    if cache.entries.len() + cache.review_after.len() != before {
         ai::write_json(dir, LOOKUPS, &cache)?;
     }
     Ok(())
@@ -170,6 +213,44 @@ pub fn checked(response: Response) -> Result<Response, SearchError> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn old_misses_are_retried_once_while_prior_successes_and_limits_survive() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(
+            dir.path().join(LOOKUPS),
+            r#"{
+            "entries":{"old":{"status":"missing","retryAt":900}},
+            "rateLimitUntil":500
+        }"#,
+        )
+        .unwrap();
+        let prior =
+            super::super::Cache::from([("hit".into(), "https://github.com/copy/skills".into())]);
+        ai::write_json(dir.path(), super::super::CACHE, &prior).unwrap();
+        assert!(matches!(
+            cached(dir.path(), "hit", false, 100).unwrap(),
+            Some(Lookup::Found { .. })
+        ));
+        assert_eq!(
+            cached(dir.path(), "old", false, 100).unwrap(),
+            Some(Lookup::RateLimited { retry_at: 500 })
+        );
+        assert_eq!(cached(dir.path(), "old", false, 501).unwrap(), None);
+        let retry = Lookup::Missing { retry_at: 1100 };
+        store(dir.path(), "old", &retry, true).unwrap();
+        assert_eq!(cached(dir.path(), "old", false, 600).unwrap(), Some(retry));
+        let updated = Lookup::Found {
+            url: "https://github.com/original/skills".into(),
+        };
+        store(dir.path(), "hit", &updated, true).unwrap();
+        assert_eq!(
+            cached(dir.path(), "hit", false, 600).unwrap(),
+            Some(updated)
+        );
+        prune(dir.path(), &HashSet::new()).unwrap();
+        assert!(load(dir.path()).unwrap().review_after.is_empty());
+    }
 
     #[test]
     fn missing_and_network_failures_survive_restarts_and_manual_retry_bypasses_them() {
