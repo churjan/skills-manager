@@ -43,7 +43,8 @@ try {
       return {
         name, displayName, description, label, root,
         directory: `${root}\\${name}`, target: `${root}\\${name}`, linked: false,
-        digest: `demo-${name}`, repository: 'https://github.com/example/skills',
+        digest: `demo-${name}`,
+        repository: `https://github.com/example/${['pdf', 'docx', 'xlsx', 'pptx'].includes(name) ? 'office-skills' : name}`,
         version: ['1.4.0', '2.1.0', null, '1.2.0'][i % 4], lockName: name,
         installedAt: now - (i === 2 ? 20 : 10 * 24) * hour,
         modifiedAt: now - (2 + 8 * i) * hour,

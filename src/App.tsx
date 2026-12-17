@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import Highlighter from "react-highlight-words"
 import { invoke, isTauri } from "@tauri-apps/api/core"
-import { ArrowDown, ArrowDownAZ, ChevronRight, Clock, LayoutGrid, RefreshCw, Search, Settings as SettingsIcon, Star, X } from "lucide-react"
+import { ArrowDown, ArrowDownAZ, ChevronRight, Clock, LayoutGrid, List, ListTree, RefreshCw, Search, Settings as SettingsIcon, Star, X } from "lucide-react"
 import { Alert } from "@/components/ui/alert"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
@@ -11,10 +11,12 @@ import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/component
 import { Empty, EmptyContent, EmptyDescription } from "@/components/ui/empty"
 import { Sheet, SheetClose, SheetContent, SheetHeader, SheetTitle } from "@/components/ui/sheet"
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table"
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { Toggle } from "@/components/ui/toggle"
 import { IconTooltip } from "@/components/ui/icon-tooltip"
 import { SkillDetail } from "@/pages/SkillDetail"
 import { AgentIcon } from "@/components/AgentIcon"
+import { RepositoryRow } from "@/components/RepositoryRow"
 import { SkillChangeTime } from "@/components/SkillChangeTime"
 import { agentSource } from "@/lib/agentSources"
 import { SkillUpdateBadge } from "@/components/SkillUpdateBadge"
@@ -25,12 +27,14 @@ import { AiSettings } from "@/pages/AiSettings"
 import { findRepository, hydrateRepositoryLookups, retainRepositoryLookups, type RepositoryLookupCache } from "@/lib/repositories"
 import type { SettingsView } from "@/lib/aiModels"
 import { compareSkills, readSkillSort, saveSkillSort, type SkillSort } from "@/lib/skillSort"
+import { buildSkillList, repositorySlug } from "@/lib/skillGroups"
 import { Select, SelectButton, SelectContent, SelectGroup, SelectItem, SelectLabel } from "@/components/ui/select"
 
 const initial: Inventory = { skills: [], errors: [] }
 const SEEN_KEY = "seen-new-skills"
 const FAVORITES_KEY = "favorite-skills"
 const FAVORITES_ROOT = "__favorites__"
+const VIEW_KEY = "skill-list-view"
 const MAX_SOURCE_ICONS = 4
 
 function readSeen(): SeenSkills {
@@ -118,6 +122,12 @@ export function App() {
   const [filterUpdate, setFilterUpdate] = useState(false)
   const [filterUnread, setFilterUnread] = useState(false)
   const [sortOrder, setSortOrder] = useState<SkillSort>(readSkillSort)
+  const [view, setView] = useState<"repository" | "flat">(() => {
+    try { return localStorage.getItem(VIEW_KEY) === "flat" ? "flat" : "repository" }
+    catch { return "repository" }
+  })
+  const [expandedRepositories, setExpandedRepositories] = useState(() => new Set<string>())
+  const [filteredCollapsed, setFilteredCollapsed] = useState(() => new Set<string>())
   const [root, setRoot] = useState("")
   const [selection, setSelection] = useState("")
   const [error, setError] = useState("")
@@ -180,6 +190,7 @@ export function App() {
     setSearchKey("")
     setFilterUpdate(false)
     setFilterUnread(false)
+    setFilteredCollapsed(new Set())
   }
 
   function toggleFavorite(name: string) {
@@ -348,6 +359,7 @@ export function App() {
       key,
       skill,
       directories,
+      repository: repositorySlug(directories),
       lockName,
       update,
       unread,
@@ -365,7 +377,7 @@ export function App() {
   const queryMatchedGroups = useMemo(() => {
     if (!searching) return groupItems
     return groupItems.filter(item => item.directories.some(directory =>
-      matches(directory, searchWords, automatic ? summaries[directory.digest] : undefined),
+      matches(directory, searchWords, automatic ? summaries[directory.digest] : undefined, item.repository ?? ""),
     ))
   }, [groupItems, searching, searchWords, automatic, summaries])
 
@@ -396,11 +408,26 @@ export function App() {
 
   const visibleGroups = useMemo(() => filterByRoot(dirBaseGroups, root), [dirBaseGroups, root])
 
+  // Reveal search and status matches without losing the normal browsing folds.
+  const filtering = searching || filterUpdate || filterUnread || root === FAVORITES_ROOT
+  const exceptions = filtering ? filteredCollapsed : expandedRepositories
+  const { rows, skills: visibleSkills } = useMemo(
+    () => buildSkillList(visibleGroups, view === "repository", exceptions, sortOrder, filtering),
+    [visibleGroups, view, exceptions, sortOrder, filtering],
+  )
+
+  function toggleRepository(repository: string) {
+    const slug = repository.toLowerCase()
+    const setExceptions = filtering ? setFilteredCollapsed : setExpandedRepositories
+    setExceptions(previous => previous.has(slug) ? withoutItem(previous, slug) : new Set(previous).add(slug))
+    setSearchKey("")
+  }
+
   // Enter defaults to the first match. Only arrow navigation highlights a row.
-  const searchIndex = searching && visibleGroups.length
-    ? Math.max(0, visibleGroups.findIndex(item => item.key === searchKey))
+  const searchIndex = searching && visibleSkills.length
+    ? Math.max(0, visibleSkills.findIndex(item => item.key === searchKey))
     : -1
-  const searchResult = visibleGroups[searchIndex]
+  const searchResult = visibleSkills[searchIndex]
 
   useEffect(() => {
     searchRow.current?.scrollIntoView({ block: "nearest" })
@@ -409,6 +436,7 @@ export function App() {
   function changeQuery(value: string) {
     setQuery(value)
     setSearchKey("")
+    setFilteredCollapsed(new Set())
   }
 
   function handleSearchKey(event: React.KeyboardEvent<HTMLInputElement | HTMLTableRowElement>, index = searchIndex) {
@@ -431,8 +459,8 @@ export function App() {
       openGroup(searchResult.key, searchResult.directories)
     } else if (event.key === "ArrowDown" || event.key === "ArrowUp") {
       event.preventDefault()
-      const next = visibleGroups[index + (event.key === "ArrowDown" ? 1 : -1)]
-      setSearchKey((next ?? visibleGroups[index]).key)
+      const next = visibleSkills[index + (event.key === "ArrowDown" ? 1 : -1)]
+      setSearchKey((next ?? visibleSkills[index]).key)
       search.current?.focus()
     }
   }
@@ -554,11 +582,29 @@ export function App() {
       </IconTooltip>
     </nav>
 
-    <section className="main-table-pane" aria-label="技能一览表">
+    <Tabs
+      render={<section aria-label="技能一览表" />}
+      className="main-table-pane gap-0"
+      value={view}
+      onValueChange={value => {
+        if (value !== "repository" && value !== "flat") return
+        setView(value)
+        setSearchKey("")
+        try { localStorage.setItem(VIEW_KEY, value) } catch { /* Session only. */ }
+      }}
+    >
       <div className="table-topbar">
         <div className="topbar-heading">
           <h1 className="topbar-title" title={sourceName}>{sourceName}</h1>
           <span className="topbar-count">{visibleGroups.length}</span>
+          <TabsList className="view-tabs" aria-label="技能视图" activateOnFocus>
+            <TabsTrigger value="repository" aria-controls="skill-view-panel">
+              <ListTree data-icon="inline-start" />按仓库
+            </TabsTrigger>
+            <TabsTrigger value="flat" aria-controls="skill-view-panel">
+              <List data-icon="inline-start" />平铺
+            </TabsTrigger>
+          </TabsList>
         </div>
 
         <div className="topbar-controls">
@@ -567,11 +613,11 @@ export function App() {
             <Input
               ref={search}
               type="search"
-              aria-label="搜索技能名称、介绍、路径或目录"
+              aria-label="搜索技能名称、介绍、仓库、路径或目录"
               aria-controls={visibleGroups.length ? "skill-results" : undefined}
               aria-activedescendant={searchResult?.key === searchKey ? `skill-result-${searchIndex}` : undefined}
               aria-describedby={searching ? "search-shortcuts" : undefined}
-              title="搜索技能名称、介绍、路径或目录 (Ctrl+F / ⌘F)"
+              title="搜索技能名称、介绍、仓库、路径或目录 (Ctrl+F / ⌘F)"
               placeholder="搜索技能"
               value={query}
               onChange={event => changeQuery(event.target.value)}
@@ -603,7 +649,7 @@ export function App() {
               data-tone="update"
               title="查看有上游更新的技能"
               pressed={filterUpdate}
-              onPressedChange={setFilterUpdate}
+              onPressedChange={value => { setFilterUpdate(value); setFilteredCollapsed(new Set()) }}
             >
               <span>更新</span>
               <Badge variant="secondary" className="h-[16px] px-[6px] font-mono text-[12px] tabular-nums">{statusUpdateCount}</Badge>
@@ -618,7 +664,7 @@ export function App() {
               data-tone="unread"
               title="查看 72 小时内新安装且尚未打开的技能"
               pressed={filterUnread}
-              onPressedChange={setFilterUnread}
+              onPressedChange={value => { setFilterUnread(value); setFilteredCollapsed(new Set()) }}
             >
               <span>新装</span>
               <Badge variant="secondary" className="h-[16px] px-[6px] font-mono text-[12px] tabular-nums">{statusUnreadCount}</Badge>
@@ -683,9 +729,9 @@ export function App() {
         </div>
       )}
 
-      {visibleGroups.length > 0 ? (
-        <div className="skill-list">
-          <Table id="skill-results" className="min-w-[560px] text-left">
+      <TabsContent value={view} id="skill-view-panel" className="skill-list flex flex-col">
+        {visibleGroups.length > 0 ? (
+          <Table id="skill-results" data-grouped={view === "repository" || undefined} className="min-w-[560px] text-left">
             <TableHeader>
               <TableRow className="hover:bg-transparent">
                 <TableHead className="w-[320px] max-w-[350px]">技能名称</TableHead>
@@ -694,8 +740,20 @@ export function App() {
               </TableRow>
             </TableHeader>
             <TableBody>
-              {visibleGroups.map((item, index) => (
-                <TableRow
+              {rows.map(row => {
+                if (row.type === "repository") {
+                  return <RepositoryRow
+                    key={row.repository.toLowerCase()}
+                    repository={row.repository}
+                    expanded={row.expanded}
+                    items={row.items}
+                    searchWords={searchWords}
+                    now={now}
+                    onToggle={toggleRepository}
+                  />
+                }
+                const { item, index, nested } = row
+                return <TableRow
                   key={item.key}
                   id={`skill-result-${index}`}
                   ref={index === searchIndex ? searchRow : undefined}
@@ -703,6 +761,7 @@ export function App() {
                   tabIndex={0}
                   className="group/row h-[46px] cursor-pointer border-list-divider hover:bg-muted focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring data-[selected=true]:bg-secondary"
                   data-selected={selection === item.key || undefined}
+                  data-nested={nested || undefined}
                   onClick={() => openGroup(item.key, item.directories)}
                   onKeyDown={event => {
                     if (event.target !== event.currentTarget) return
@@ -742,32 +801,32 @@ export function App() {
                     <SkillChangeTime directories={item.directories} tracked={item.lockDirectory} now={now} />
                   </TableCell>
                 </TableRow>
-              ))}
+              })}
             </TableBody>
           </Table>
-        </div>
-      ) : (
-        <Empty className="flex-1 gap-[10px] rounded-none px-[20px] py-[36px]">
-          <EmptyDescription className="text-sm">
-            {busy && !report.skills.length
-              ? "正在读取本地 Skills…"
-              : root === FAVORITES_ROOT && !query.trim() && !filterUpdate && !filterUnread
-                ? "暂无收藏的 Skill"
-                : hasFilters
-                  ? "没有匹配的 Skill"
-                  : error
-                    ? "无法加载技能清单"
-                    : "在已扫描范围内未发现 Skill"}
-          </EmptyDescription>
-          {hasFilters && (
-            <EmptyContent>
-              <Button variant="outline" size="sm" onClick={() => { changeQuery(""); setRoot(""); setFilterUpdate(false); setFilterUnread(false) }}>
-                重置筛选
-              </Button>
-            </EmptyContent>
-          )}
-        </Empty>
-      )}
+        ) : (
+          <Empty className="flex-1 gap-[10px] rounded-none px-[20px] py-[36px]">
+            <EmptyDescription className="text-sm">
+              {busy && !report.skills.length
+                ? "正在读取本地 Skills…"
+                : root === FAVORITES_ROOT && !query.trim() && !filterUpdate && !filterUnread
+                  ? "暂无收藏的 Skill"
+                  : hasFilters
+                    ? "没有匹配的 Skill"
+                    : error
+                      ? "无法加载技能清单"
+                      : "在已扫描范围内未发现 Skill"}
+            </EmptyDescription>
+            {hasFilters && (
+              <EmptyContent>
+                <Button variant="outline" size="sm" onClick={() => { changeQuery(""); setRoot(""); setFilterUpdate(false); setFilterUnread(false) }}>
+                  重置筛选
+                </Button>
+              </EmptyContent>
+            )}
+          </Empty>
+        )}
+      </TabsContent>
       {searching && (
         <div id="search-shortcuts" className="search-shortcuts">
           {searchResult && <>
@@ -777,7 +836,7 @@ export function App() {
           <span><Kbd>Esc</Kbd>清空搜索</span>
         </div>
       )}
-    </section>
+    </Tabs>
 
     <Sheet open={Boolean(selectedSkill && activeDirectories)} onOpenChange={isOpen => { if (!isOpen) setSelection("") }}>
       <SheetContent

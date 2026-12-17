@@ -19,6 +19,7 @@
 ## Features
 
 - **Browse in one place**: Filter installed skills by agent, search them, and read their full instructions.
+- **Group by repository** puts skills from the same GitHub repository in a collapsed folder by default. Click the row or search by owner or repository name to expand it. Blue dots mark new skills and green dots indicate available updates. The tabs next to the title switch between grouped and flat views.
 - **Chinese summaries**: Connect your own AI model to automatically generate short Chinese descriptions of each skill.
 - **Find the source**: Open a skill's local folder or visit its identified source repository using the GitHub icon.
 

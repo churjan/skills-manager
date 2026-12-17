@@ -42,10 +42,11 @@ function UpstreamTime({ skill }: { skill: Skill }) {
   return time === undefined ? "查询中…" : formatTime(time)
 }
 
-export function SkillChangeTime({ directories, tracked, now }: {
+export function SkillChangeTime({ directories, tracked, now, aggregate = false }: {
   directories: Skill[]
   tracked?: Skill
   now: number
+  aggregate?: boolean
 }) {
   const tooltipId = useId()
   const installed = Math.max(0, ...directories.map(d => d.installedAt ?? 0))
@@ -63,9 +64,9 @@ export function SkillChangeTime({ directories, tracked, now }: {
       className="rounded-lg border border-border bg-background px-4 py-3 text-[13px] text-foreground shadow-md [&>[data-side]]:hidden"
     >
       <dl className="grid grid-cols-[auto_auto] gap-x-5 gap-y-2 whitespace-nowrap text-right tabular-nums [&>dt]:text-muted-foreground">
-        <dt>安装时间</dt><dd>{formatTime(installed)}</dd>
-        <dt>本地修改</dt><dd>{formatTime(modified)}</dd>
-        <dt>上游更新</dt><dd>{tracked ? <UpstreamTime skill={tracked} /> : "—"}</dd>
+        <dt>{aggregate ? "组内最近安装" : "安装时间"}</dt><dd>{formatTime(installed)}</dd>
+        <dt>{aggregate ? "组内最近修改" : "本地修改"}</dt><dd>{formatTime(modified)}</dd>
+        {!aggregate && <><dt>上游更新</dt><dd>{tracked ? <UpstreamTime skill={tracked} /> : "—"}</dd></>}
       </dl>
     </TooltipContent>
   </Tooltip>

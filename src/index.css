@@ -129,7 +129,6 @@ button:disabled { cursor: default; }
 
 .table-topbar {
   display: flex;
-  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
   gap: 12px;
@@ -144,6 +143,24 @@ button:disabled { cursor: default; }
   align-items: center;
   gap: 8px;
   min-width: 0;
+}
+.view-tabs[data-slot="tabs-list"] {
+  flex-shrink: 0;
+  height: 32px;
+  margin-left: 8px;
+  border-radius: 7px;
+  background: var(--color-secondary);
+}
+.view-tabs [data-slot="tabs-trigger"] {
+  flex: none;
+  height: 100%;
+  gap: 5px;
+  padding-inline: 10px;
+  border-radius: 5px;
+  font-size: 12px;
+}
+.view-tabs [data-slot="tabs-trigger"][data-active] {
+  box-shadow: var(--shadow-level-2);
 }
 .topbar-title {
   margin: 0;
@@ -168,14 +185,20 @@ button:disabled { cursor: default; }
 
 .topbar-controls {
   display: flex;
-  flex-wrap: wrap;
   align-items: center;
   gap: 8px;
-  flex-shrink: 0;
 }
 .topbar-search {
   position: relative;
   width: clamp(180px, 22vw, 260px);
+  min-width: 120px;
+}
+@media (max-width: 900px) {
+  .view-tabs [data-slot="tabs-trigger"] { padding-inline: 7px; }
+  .topbar-controls { gap: 6px; }
+}
+@media (max-width: 799px) {
+  .table-topbar, .topbar-controls { flex-wrap: wrap; }
 }
 .topbar-search > svg {
   position: absolute;
@@ -305,6 +328,88 @@ button:disabled { cursor: default; }
   font-weight: 500;
   color: #666;
 }
+.skill-list table[data-grouped] {
+  table-layout: fixed;
+}
+.skill-list [data-grouped] th:first-child {
+  width: 326px;
+  padding-left: 35px;
+}
+.skill-list [data-grouped] tbody tr {
+  height: 45px;
+}
+.skill-list [data-grouped] tr:not(.repository-row, [data-nested]) > td:first-child {
+  padding-left: 35px;
+}
+.skill-list tr.repository-row:not(:hover) {
+  background: var(--color-background);
+}
+.repository-row > td:first-child {
+  padding-inline: 14px 16px;
+}
+.skill-list .repository-toggle {
+  max-width: 100%;
+  gap: 8px;
+  padding: 0;
+  justify-content: flex-start;
+  border: 0;
+  font-size: 14px;
+  letter-spacing: -0.015em;
+  background: transparent;
+}
+.repository-toggle > svg {
+  width: 17px;
+  height: 17px;
+  color: var(--color-muted-foreground);
+  stroke-width: 1.85;
+}
+.repository-toggle > svg:first-child {
+  width: 14px;
+  height: 14px;
+  margin-right: -1px;
+  stroke-width: 2.2;
+}
+.repository-count[data-slot="badge"] {
+  min-width: 21px;
+  height: 18px;
+  padding-inline: 6px;
+  border-radius: 6px;
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  color: var(--color-muted-foreground);
+  background: var(--canvas-soft-2);
+}
+.repository-owner {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 13px;
+  color: #666;
+}
+.repository-owner img {
+  opacity: 0.59;
+}
+.skill-list tr[data-nested] > td:first-child {
+  position: relative;
+  padding-left: 75px;
+}
+.skill-list tr[data-nested] > td:first-child::before {
+  content: "";
+  position: absolute;
+  inset: -1px auto 0 43px;
+  border-left: 1px solid #dedede;
+}
+.skill-list tr[data-nested]:not(:has(+ tr[data-nested])) > td:first-child::before {
+  bottom: 50%;
+}
+.skill-list tr[data-nested] > td:first-child::after {
+  content: "";
+  position: absolute;
+  top: 50%;
+  left: 43px;
+  width: 11px;
+  border-top: 1px solid #dedede;
+}
 .skill-name-cell {
   position: relative;
   display: flex;
@@ -315,17 +420,25 @@ button:disabled { cursor: default; }
   min-width: 0;
 }
 .unread-dot {
-  position: absolute;
-  left: -12px;
-  width: 7px;
-  height: 7px;
+  width: 6px;
+  height: 6px;
+  flex-shrink: 0;
   border-radius: 50%;
   background: var(--color-skill-unread);
+}
+.skill-name-cell .unread-dot {
+  position: absolute;
+  left: -14px;
+}
+.repository-toggle .update-dot {
+  width: 6px;
+  height: 6px;
+  flex-shrink: 0;
 }
 .skill-row-name {
   font-size: 14px;
   font-weight: 500;
-  letter-spacing: -0.01em;
+  letter-spacing: -0.015em;
   color: var(--color-foreground);
   white-space: nowrap;
   overflow: hidden;
