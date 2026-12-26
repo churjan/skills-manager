@@ -521,9 +521,9 @@ mod tests {
         let temp = fixture();
         let home = temp.path();
         install(home, "second");
-        let link = home.join(".cursor/skills/demo");
+        let link = home.join(".cursor").join("skills").join("demo");
         fs::create_dir_all(link.parent().unwrap()).unwrap();
-        crate::link_test_directory(&link, &home.join(".agents/skills/demo"));
+        crate::link_test_directory(&link, &home.join(".agents").join("skills").join("demo"));
         let alias = crate::inventory::scan(home).skills.into_iter()
             .find(|skill| skill.directory == link).unwrap();
         assert!(alias.linked);
@@ -748,7 +748,7 @@ mod tests {
         let original = current(home);
         let external = home.join("external");
         fs::create_dir(&external).unwrap();
-        crate::link_test_directory(&home.join(".agents/.skills-manager-backups"), &external);
+        crate::link_test_directory(&home.join(".agents").join(".skills-manager-backups"), &external);
         assert!(original.install(home, home, &stage(home, "new"), "new").is_err());
         assert_eq!(external.read_dir().unwrap().count(), 0);
         assert_eq!(current(home).tree, original.tree);
