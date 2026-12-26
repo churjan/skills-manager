@@ -67,6 +67,7 @@ try {
       scan_skills: { skills, errors: [] },
       ai_settings: settings, load_summaries: summaries,
       load_repository_lookups: { entries: {}, rateLimitUntil: 0 },
+      inspect_skill_protection: { modified: false, revision: "demo", backupAt: null, canRollback: false },
       check_skill_updates: {
         'frontend-design': { status: 'auto' },
         'find-skills': { status: 'latest' },

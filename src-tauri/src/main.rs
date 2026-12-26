@@ -13,6 +13,7 @@ use tauri::{AppHandle, Manager};
 
 #[derive(Default)]
 struct Session {
+    comparison: Mutex<repository_search::updates::protection::changes::Viewer>,
     entries: Mutex<HashMap<PathBuf, delete::ScannedEntry>>,
     repository_plan: Mutex<std::sync::Arc<repository_search::reconcile::Plan>>,
 }
@@ -148,6 +149,10 @@ fn main() {
             repository_search::updates::check_skill_updates,
             repository_search::updates::skill_upstream_time,
             repository_search::updates::update_skill,
+            repository_search::updates::protection::inspect_skill_protection,
+            repository_search::updates::protection::changes::list_local_changes,
+            repository_search::updates::protection::changes::preview_local_change,
+            repository_search::updates::protection::rollback_skill,
             repository_search::updates::open_skill_changes,
             delete::inspect_delete_warnings,
             delete::remove_skill_link,

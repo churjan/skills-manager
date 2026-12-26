@@ -9,7 +9,7 @@ const compiled = ts.transpileModule(readFileSync(new URL("../src/lib/newSkills.t
 }).outputText
 const exports = {}
 runInNewContext(compiled, { exports })
-const { isNewSkill, isUnreadSkill, markSkillSeen, NEW_SKILL_DURATION } = exports
+const { hasUnreadInstallation, isNewSkill, isUnreadSkill, markSkillSeen, NEW_SKILL_DURATION } = exports
 
 test("new installation expires at exactly 72 hours", () => {
   const installed = 1_800_000_000_000
@@ -41,4 +41,17 @@ test("seen entries for installations that are no longer new are dropped", () => 
   const now = 1_800_000_000_000
   const seen = markSkillSeen({ old: now - NEW_SKILL_DURATION, recent: now - 5 }, "a", now - 1, now)
   assert.deepEqual(Object.keys(seen).sort(), ["a", "recent"])
+})
+
+test("updates and rollbacks keep the dot hidden while new links and reinstalls still count", () => {
+  const now = 1_800_000_000_000
+  const original = { directory: "agents/demo", installedAt: now - 3000 }
+  const updated = { ...original, hasUpdateBackup: true }
+  const previousSeen = { [original.directory]: now - 1000 }
+  assert.equal(hasUnreadInstallation([updated], now, previousSeen), false)
+  assert.equal(hasUnreadInstallation([updated], now, {}), false)
+  const seen = markSkillSeen(previousSeen, original.directory, original.installedAt, now)
+  assert.equal(hasUnreadInstallation([original], now, seen), false)
+  assert.equal(hasUnreadInstallation([updated, { directory: "cursor/demo", installedAt: now }], now, seen), true)
+  assert.equal(hasUnreadInstallation([{ ...original, installedAt: now }], now, seen), true)
 })

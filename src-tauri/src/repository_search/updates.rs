@@ -1,3 +1,5 @@
+pub mod protection;
+
 use super::{
     lookup::{self, Lookup, SearchError},
     SEARCH_GATE,
@@ -22,7 +24,7 @@ const MAX_FILE_BYTES: usize = 5 * 1024 * 1024;
 const MAX_TOTAL_BYTES: usize = 16 * 1024 * 1024;
 
 static UPDATE_GATE: tauri::async_runtime::Mutex<()> = tauri::async_runtime::Mutex::const_new(());
-static APPLY_GATE: tauri::async_runtime::Mutex<()> = tauri::async_runtime::Mutex::const_new(());
+pub(crate) static APPLY_GATE: tauri::async_runtime::Mutex<()> = tauri::async_runtime::Mutex::const_new(());
 
 #[derive(Default, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -464,29 +466,19 @@ async fn apply_skill_update(
     api_base: &str,
     raw_base: &str,
     name: &str,
+    approval: &protection::Approval,
 ) -> Result<String, String> {
-    validate_skill_name(name)?;
+    let current = protection::Current::load(home, name)?;
+    let tracked = &current.tracked;
+    let skill_dir = &current.path;
 
     let managed = home.join(".agents/skills");
-    let canonical_managed =
-        dunce::canonicalize(&managed).map_err(|_| "找不到 .agents/skills 目录")?;
-    let skill_dir = managed.join(name);
-    let canonical_skill =
-        dunce::canonicalize(&skill_dir).map_err(|_| "找不到待更新的技能目录")?;
-    if canonical_skill != canonical_managed.join(name) || !skill_dir.join("SKILL.md").is_file() {
-        return Err("仅支持更新位于 .agents/skills 下的实际技能目录".into());
-    }
-
-    let tracked = repository::installed(home)
-        .remove(name)
-        .and_then(|entry| entry.tracked)
-        .ok_or("找不到这个技能的上游记录")?;
     let (owner, project) = tracked
         .repo
         .split_once('/')
         .ok_or("无效的上游仓库地址")?;
 
-    let local = local_markers(&skill_dir);
+    let local = local_markers(skill_dir);
     if !local.is_empty() {
         return Err(format!(
             "检测到环境或依赖文件（{}），已中止自动更新，请手动更新",
@@ -494,6 +486,7 @@ async fn apply_skill_update(
         ));
     }
 
+    current.check_update(home, approval)?;
     if lookup::load(data_dir)?.rate_limit_until > lookup::now() {
         return Err("GitHub API 请求受限，请稍后再试".into());
     }
@@ -550,6 +543,9 @@ async fn apply_skill_update(
             .ok_or("上游仓库中已找不到该技能目录")?
     };
 
+    if upstream_sha == tracked.hash {
+        return Err("上游版本未变化，已保留本地文件".into());
+    }
     let remote_markers = upstream_markers(Some(&tree), &tracked.folder);
     if !remote_markers.is_empty() {
         return Err(format!(
@@ -584,9 +580,9 @@ async fn apply_skill_update(
     }
 
     let tmp_root = managed.join(".skills-manager-tmp");
-    fs::create_dir_all(&tmp_root).map_err(|e| format!("无法创建临时目录：{e}"))?;
+    protection::ensure_directory(&tmp_root)?;
     let staging = tmp_root.join(format!("stage-{name}-{}", Uuid::new_v4()));
-    fs::create_dir_all(&staging).map_err(|e| format!("无法创建暂存目录：{e}"))?;
+    fs::create_dir(&staging).map_err(|e| format!("无法创建暂存目录：{e}"))?;
     let mut staging_guard = TempDirGuard::new(staging.clone());
 
     let mut total_bytes = 0usize;
@@ -629,33 +625,14 @@ async fn apply_skill_update(
     crate::inventory::read_document(&staging.join("SKILL.md"))
         .map_err(|e| format!("下载的 SKILL.md 无效：{e}"))?;
 
-    let backup = tmp_root.join(format!("backup-{name}-{}", Uuid::new_v4()));
-    fs::rename(&skill_dir, &backup)
-        .map_err(|_| "无法替换技能目录（可能正被其他程序占用），请关闭占用后重试".to_owned())?;
-
-    if let Err(error) = fs::rename(&staging, &skill_dir) {
-        let _ = fs::rename(&backup, &skill_dir);
-        return Err(format!("无法写入新技能目录：{error}"));
-    }
+    current.install(home, data_dir, &staging, &upstream_sha)?;
     staging_guard.disarm();
-
-    let timestamp = format_utc_timestamp();
-    if let Err(error) =
-        repository::update_lock_hash_in(home, data_dir, name, &upstream_sha, &timestamp)
-    {
-        let _ = fs::rename(&skill_dir, &staging);
-        let _ = fs::rename(&backup, &skill_dir);
-        let _ = fs::remove_dir_all(&staging);
-        return Err(error);
-    }
-
-    let _ = fs::remove_dir_all(&backup);
     let _ = fs::remove_dir(&tmp_root);
 
     if let Ok(mut cache) = ai::read_json::<Cache>(data_dir, UPDATES) {
-        let entry = cache.entry(tracked.repo).or_default();
+        let entry = cache.entry(tracked.repo.clone()).or_default();
         entry.folders.insert(tracked.folder.clone(), Some(upstream_sha.clone()));
-        entry.markers.insert(tracked.folder, Vec::new());
+        entry.markers.insert(tracked.folder.clone(), Vec::new());
         let _ = ai::write_json(data_dir, UPDATES, &cache);
     }
 
@@ -663,7 +640,7 @@ async fn apply_skill_update(
 }
 
 #[tauri::command]
-pub async fn update_skill(name: String) -> Result<String, String> {
+pub async fn update_skill(name: String, revision: String, confirm_modified: bool) -> Result<String, String> {
     let _apply = APPLY_GATE.lock().await;
     let _updates = UPDATE_GATE.lock().await;
     let home = dirs::home_dir().ok_or("无法定位用户目录")?;
@@ -676,6 +653,7 @@ pub async fn update_skill(name: String) -> Result<String, String> {
         "https://api.github.com",
         "https://raw.githubusercontent.com",
         &name,
+        &protection::Approval { revision, confirm_modified },
     )
     .await
 }
@@ -839,7 +817,7 @@ mod tests {
         assert!(remote.contains(&"helper.py".to_owned()));
     }
 
-    fn spawn_mock_github(routes: Vec<(String, &'static str, String)>) -> (String, std::thread::JoinHandle<()>) {
+    pub(super) fn spawn_mock_github(routes: Vec<(String, &'static str, String)>) -> (String, std::thread::JoinHandle<()>) {
         let listener = TcpListener::bind(("127.0.0.1", 0)).unwrap();
         let addr = listener.local_addr().unwrap();
         let handle = std::thread::spawn(move || {
@@ -952,8 +930,12 @@ mod tests {
         ]);
 
         let client = Client::builder().no_proxy().build().unwrap();
+        let before = protection::Current::load(&home, "demo").unwrap();
+        let mut approval = protection::Approval { revision: before.revision(), confirm_modified: false };
+        assert!(before.check_update(&home, &approval).is_err());
+        approval.confirm_modified = true;
         let sha = tauri::async_runtime::block_on(apply_skill_update(
-            &home, &data_dir, &client, &base, &base, "demo",
+            &home, &data_dir, &client, &base, &base, "demo", &approval,
         ))
         .unwrap();
         server.join().unwrap();
@@ -969,6 +951,14 @@ mod tests {
         assert_eq!(lock["skills"]["demo"]["skillFolderHash"], "new-tree-sha");
         assert!(lock["skills"]["demo"]["updatedAt"].as_str().is_some());
         assert_eq!(lock["skills"]["other"]["skillFolderHash"], "keep");
+        let updated = protection::Current::load(&home, "demo").unwrap();
+        updated.rollback(&home, &data_dir, &updated.revision()).unwrap();
+        assert_eq!(fs::read_to_string(skill_dir.join("stale.md")).unwrap(), "remove me");
+        assert_eq!(fs::read_to_string(skill_dir.join("SKILL.md")).unwrap(), "---\nname: demo\n---\nOld");
+        assert!(!skill_dir.join("references").exists());
+        let restored: serde_json::Value = ai::read_json(&home.join(".agents"), ".skill-lock.json").unwrap();
+        assert_eq!(restored["skills"]["demo"]["skillFolderHash"], "old-tree-sha");
+        assert!(restored["skills"]["demo"].get("updatedAt").is_none());
     }
 
     #[test]
@@ -1010,6 +1000,7 @@ mod tests {
         let client = Client::builder().no_proxy().build().unwrap();
         let err = tauri::async_runtime::block_on(apply_skill_update(
             &home, &data_dir, &client, "http://127.0.0.1:9", "http://127.0.0.1:9", "local-complex",
+            &protection::Approval { revision: String::new(), confirm_modified: false },
         ))
         .unwrap_err();
         assert!(err.contains("requirements.txt"));
@@ -1033,6 +1024,10 @@ mod tests {
         ]);
         let err = tauri::async_runtime::block_on(apply_skill_update(
             &home, &data_dir, &client, &base, &base, "remote-complex",
+            &protection::Approval {
+                revision: protection::Current::load(&home, "remote-complex").unwrap().revision(),
+                confirm_modified: true,
+            },
         ))
         .unwrap_err();
         server.join().unwrap();

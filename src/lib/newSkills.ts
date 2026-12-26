@@ -1,3 +1,5 @@
+import type { Skill } from "./model"
+
 export const NEW_SKILL_DURATION = 3 * 24 * 60 * 60 * 1000
 
 export function isNewSkill(installedAt: number | null, now: number) {
@@ -9,6 +11,13 @@ export type SeenSkills = Record<string, number>
 
 export function isUnreadSkill(directory: string, installedAt: number | null, now: number, seen: SeenSkills) {
   return isNewSkill(installedAt, now) && seen[directory] !== installedAt
+}
+
+export function hasUnreadInstallation(directories: readonly Skill[], now: number, seen: SeenSkills) {
+  // A previous app version may have marked a replacement directory's birth time as seen.
+  return directories.some(({ directory, installedAt, hasUpdateBackup }) =>
+    !hasUpdateBackup && isUnreadSkill(directory, installedAt, now, seen),
+  )
 }
 
 /** Remember that a new installation was opened, dropping entries that are no longer new. */

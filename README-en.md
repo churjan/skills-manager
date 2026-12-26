@@ -57,6 +57,18 @@ Skills Manager first checks the skill's metadata, installation record, and local
 
 Repository discovery requires no AI model or API key. Queries use skill names and repository addresses. File comparisons run locally. Rescanning rechecks cached results in batches and can correct groups and repository links without changing `.skill-lock.json` or the source used for updates.
 
+### Update protection and rollback
+
+For skills eligible for in-app updates, the detail view checks the full directory, including attachments and added files. It ignores system files named `.DS_Store`, `Thumbs.db`, and `desktop.ini`. If an installer redirected relative paths to a local cache of the same repository, the app restores the original paths in memory. It ignores these differences only when the entire directory then matches the installed version.
+
+Choose “查看本地改动” (View local changes) to see added, modified, and deleted files. Select a file to see removed lines in red and additions in green. The app uses a verified local checkout when available. Otherwise it requests the installed file list and the selected original file from GitHub. Local content stays on your device. If the installed version is unavailable, the app explains why. Binary files, non-UTF-8 files, and files over 512 KiB show their status only.
+
+If an update is available and the files differ from the installed version, choose “备份并更新” (Back up and update) to save the original folder and replace it with the upstream files. Local changes are not merged. If the files or installation record change during the download, the app stops the update.
+
+Click “一键回滚” (Roll back) to restore the previous directory and its installation record offline. If you have edited the skill since updating, save your edits elsewhere and restore the just-installed contents before clicking “重新检查” (Check again). Rollback requires a valid backup and a matching installation record.
+
+Each in-app update keeps a backup in `.agents/.skills-manager-backups/` under your home directory. Rolling back consumes one backup at a time. Unused backups take up disk space and remain after you delete the skill. Updates made manually or through the CLI are outside this protection.
+
 ## Generate Chinese summaries
 
 **To automatically generate short Chinese skill descriptions, first configure your own AI model and API key.**

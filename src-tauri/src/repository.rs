@@ -53,6 +53,8 @@ pub fn declared(fields: &Value) -> Option<String> {
 pub struct Installed {
     pub url: String,
     pub tracked: Option<Tracked>,
+    pub installed_at: Option<u64>,
+    pub has_update_backup: bool,
 }
 
 /// Upstream location recorded by `npx skills`, used to detect newer versions.
@@ -85,45 +87,38 @@ pub fn installed(home: &Path) -> HashMap<String, Installed> {
     skills
         .iter()
         .filter_map(|(name, entry)| {
-            let url = entry["sourceUrl"]
-                .as_str()
-                .and_then(github_url)
-                .or_else(|| {
-                    if entry["sourceType"].as_str()? != "github" {
-                        return None;
-                    }
-                    github_url(&format!("https://github.com/{}", entry["source"].as_str()?))
-                })?;
-            let tracked = tracked(&url, entry);
-            Some((name.clone(), Installed { url, tracked }))
+            let mut skill = installed_entry(entry)?;
+            if skill.tracked.is_some() {
+                (skill.installed_at, skill.has_update_backup) =
+                    crate::repository_search::updates::protection::installation_history(home, name, entry);
+            }
+            Some((name.clone(), skill))
         })
         .collect()
 }
 
-pub fn update_lock_hash_in(
-    home: &Path,
-    lock_dir: &Path,
-    name: &str,
-    hash: &str,
-    updated_at: &str,
-) -> Result<(), String> {
-    let _lock = crate::ai::lock_file(lock_dir, "skill-lock.lock")?;
-    let agents_dir = home.join(".agents");
-    let mut lock: serde_json::Value = crate::ai::read_json(&agents_dir, ".skill-lock.json")?;
-    let entry = lock
-        .get_mut("skills")
-        .and_then(|skills| skills.get_mut(name))
-        .and_then(|entry| entry.as_object_mut())
-        .ok_or_else(|| "技能锁文件中找不到该条目".to_owned())?;
-    entry.insert(
-        "skillFolderHash".to_owned(),
-        serde_json::Value::String(hash.to_owned()),
-    );
-    entry.insert(
-        "updatedAt".to_owned(),
-        serde_json::Value::String(updated_at.to_owned()),
-    );
-    crate::ai::write_json(&agents_dir, ".skill-lock.json", &lock)
+pub(crate) fn install_time(entry: &serde_json::Value) -> Option<u64> {
+    let value = &entry["installedAt"];
+    let millis = match value.as_str() {
+        Some(text) => chrono::DateTime::parse_from_rfc3339(text)
+            .ok()?.timestamp_millis().try_into().ok()?,
+        None => value.as_u64()?,
+    };
+    (millis > 0 && millis <= 8_640_000_000_000_000).then_some(millis)
+}
+
+pub(crate) fn installed_entry(entry: &serde_json::Value) -> Option<Installed> {
+    let url = entry["sourceUrl"]
+        .as_str()
+        .and_then(github_url)
+        .or_else(|| {
+            if entry["sourceType"].as_str()? != "github" {
+                return None;
+            }
+            github_url(&format!("https://github.com/{}", entry["source"].as_str()?))
+        })?;
+    let tracked = tracked(&url, entry);
+    Some(Installed { url, tracked, installed_at: None, has_update_backup: false })
 }
 
 pub fn remove_lock_entry_in(home: &Path, lock_dir: &Path, name: &str) -> Result<bool, String> {
@@ -228,50 +223,6 @@ mod tests {
         assert_eq!(lock["root"].tracked.as_ref().unwrap().folder, "");
         assert_eq!(lock["untracked"].url, "https://github.com/org/tool");
         assert!(lock["untracked"].tracked.is_none());
-    }
-
-    #[test]
-    fn updating_lock_hash_preserves_other_fields_and_skills() {
-        let temp = tempfile::tempdir().unwrap();
-        let home = temp.path().join("home");
-        let lock_dir = temp.path().join("data");
-        fs::create_dir_all(home.join(".agents")).unwrap();
-        fs::write(
-            home.join(".agents/.skill-lock.json"),
-            serde_json::json!({
-                "version": 3,
-                "skills": {
-                    "alpha": {
-                        "source": "org/tool",
-                        "sourceType": "github",
-                        "sourceUrl": "https://github.com/org/tool",
-                        "skillPath": "skills/alpha/SKILL.md",
-                        "skillFolderHash": "old-hash",
-                        "installedAt": "2026-01-01T00:00:00.000Z",
-                        "updatedAt": "2026-01-01T00:00:00.000Z"
-                    },
-                    "beta": {
-                        "source": "org/other",
-                        "skillFolderHash": "keep-hash"
-                    }
-                }
-            })
-            .to_string(),
-        )
-        .unwrap();
-
-        update_lock_hash_in(&home, &lock_dir, "alpha", "new-hash", "2026-12-11T01:00:00.000Z")
-            .unwrap();
-
-        let parsed: serde_json::Value =
-            serde_json::from_str(&fs::read_to_string(home.join(".agents/.skill-lock.json")).unwrap())
-                .unwrap();
-        assert_eq!(parsed["version"], 3);
-        assert_eq!(parsed["skills"]["alpha"]["skillFolderHash"], "new-hash");
-        assert_eq!(parsed["skills"]["alpha"]["updatedAt"], "2026-12-11T01:00:00.000Z");
-        assert_eq!(parsed["skills"]["alpha"]["installedAt"], "2026-01-01T00:00:00.000Z");
-        assert_eq!(parsed["skills"]["alpha"]["skillPath"], "skills/alpha/SKILL.md");
-        assert_eq!(parsed["skills"]["beta"]["skillFolderHash"], "keep-hash");
     }
 
     #[test]

@@ -1,0 +1,149 @@
+.local-changes {
+  --change-border: #e5e7eb;
+  --number-width: 38px;
+  --sign-width: 26px;
+  --gutter: calc(2 * var(--number-width) + var(--sign-width));
+  height: min(546px, 94vh);
+  color: #1b2028;
+}
+.local-changes :is(button, [role="region"]):focus-visible {
+  outline: 2px solid #236cbd;
+  outline-offset: -2px;
+}
+.local-changes svg { flex: none; stroke-width: 1.7; }
+.changes-layout {
+  display: grid;
+  grid-template-columns: 226px minmax(0, 1fr);
+  grid-template-rows: minmax(0, 1fr);
+  min-height: 0;
+}
+.change-files {
+  padding: 0 9px 9px;
+  overflow: auto;
+  background: #f8f9fb;
+  border-right: 1px solid var(--change-border);
+}
+.change-files-title, .change-toolbar {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  height: 48px;
+  flex: none;
+  padding: 0 9px;
+  color: #535c68;
+  font-size: 12px;
+  font-weight: 550;
+}
+.change-files-title span {
+  min-width: 19px;
+  padding-inline: 5px;
+  border-radius: 6px;
+  background: #e9ecf1;
+  font-size: 11px;
+  line-height: 18px;
+  text-align: center;
+}
+.change-files button {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 9px;
+  margin-bottom: 3px;
+  width: 100%;
+  border-radius: 6px;
+  text-align: left;
+  font-size: 13px;
+  line-height: 20px;
+}
+.change-files button:hover { background: #eceef2; }
+.change-files button svg { color: #6b7584; }
+.change-files button[aria-pressed="true"] { background: #e5edfa; color: #1b4d91; font-weight: 550; }
+.change-files button[aria-pressed="true"] svg { color: #2d62ac; }
+.change-files small { flex: none; font-size: 11px; font-weight: 550; }
+.change-toolbar {
+  padding: 0 16px;
+  border-bottom: 1px solid var(--change-border);
+  color: inherit;
+  font-size: 13px;
+}
+.change-scope {
+  display: flex;
+  flex: none;
+  margin-left: auto;
+  padding: 3px;
+  background: #f1f2f4;
+  border-radius: 8px;
+}
+.change-scope button {
+  height: 24px;
+  padding: 0 10px;
+  color: #555f6d;
+  font-size: 12px;
+  font-weight: 500;
+  border-radius: 6px;
+}
+.change-scope button:hover { color: var(--color-foreground); }
+.change-scope button[aria-pressed="true"] {
+  color: #161a21;
+  background: white;
+  box-shadow: 0 1px 3px #0002, 0 0 0 1px #131d2c07;
+  font-weight: 600;
+}
+.change-line, .change-context {
+  font: 12.5px/23px var(--font-mono);
+  color: #272e39;
+  min-height: 23px;
+}
+.change-line {
+  display: grid;
+  grid-template-columns: repeat(2, var(--number-width)) var(--sign-width) minmax(0, 1fr);
+}
+.change-text, .change-context {
+  padding-right: 18px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.change-context { padding-left: var(--gutter); }
+.change-number {
+  background: #f9fafb;
+  color: #626c78;
+  font-size: 11.5px;
+  text-align: right;
+  padding-right: 8px;
+  user-select: none;
+}
+.change-sign { text-align: center; user-select: none; color: var(--ink); }
+.change-line[data-sign="+"] { background: #e8f9ef; --num-bg: #d4f3e0; --ink: #216541; --edit-bg: #acf0c7; }
+.change-line[data-sign="-"] { background: #ffefef; --num-bg: #ffdcde; --ink: #933e47; --edit-bg: #ffbfc4; }
+.change-line:is([data-sign="+"], [data-sign="-"]) .change-number { background: var(--num-bg); color: var(--ink); }
+.change-line mark { background: var(--edit-bg); color: inherit; border-radius: 2px; }
+.change-fold {
+  display: flex;
+  align-items: center;
+  gap: var(--sign-width);
+  width: 100%;
+  height: 32px;
+  color: #3e618d;
+  background: #f1f6fc;
+  font-size: 12px;
+}
+.change-fold span {
+  display: grid;
+  place-items: center;
+  width: calc(2 * var(--number-width));
+  height: 100%;
+  background: #e4eefb;
+}
+.change-fold:hover { background: #e4eefa; }
+.change-fold:hover span { background: #d3e5fa; }
+
+@media (max-width: 720px) {
+  .local-changes { --number-width: 31px; --sign-width: 22px; }
+  .changes-layout { grid-template-columns: 100%; grid-template-rows: auto minmax(0, 1fr); }
+  .change-files { display: flex; gap: 4px; padding: 6px; border-right: 0; border-bottom: 1px solid var(--change-border); }
+  .change-files-title { display: none; }
+  .change-files button { flex: none; width: auto; max-width: 80%; margin: 0; }
+  .change-files button > span { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+  .change-toolbar { padding-inline: 8px; gap: 6px; }
+  .change-scope button { padding-inline: 6px; }
+}

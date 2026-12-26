@@ -8,6 +8,7 @@ import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { Spinner } from "@/components/ui/spinner"
+import { SkillProtection, type VersionAction } from "@/components/SkillProtection"
 import { DeleteSkillDialog } from "@/components/DeleteSkillDialog"
 import { AgentIcon } from "@/components/AgentIcon"
 import { RepositoryAvatar } from "@/components/RepositoryAvatar"
@@ -92,8 +93,7 @@ export function SkillDetail({
   aiSummary,
   update,
   updating = false,
-  justUpdated = false,
-  onUpdate,
+  onChangeVersion,
   onRemoveLink,
   onDeleteTargets,
   repositoryLookupReady,
@@ -105,8 +105,7 @@ export function SkillDetail({
   repositoryLookupReady: boolean
   update?: SkillUpdate
   updating?: boolean
-  justUpdated?: boolean
-  onUpdate?: () => Promise<void>
+  onChangeVersion?: (action: VersionAction) => Promise<void>
   onRemoveLink?: (directory: string, sourceName: string) => Promise<void>
   onDeleteTargets?: (targets: string[], deletingAll: boolean) => Promise<void>
   aiSummary?: string
@@ -228,41 +227,9 @@ export function SkillDetail({
           </div>}
         </div>
       </header>
-      {justUpdated && update?.status !== "auto" && update?.status !== "manual" && (
-        <Alert variant="success" className="mt-3.5 gap-2 px-[14px] py-[12px]" aria-label="更新状态">
-          <Check className="size-4 shrink-0" aria-hidden="true" />
-          <AlertTitle className="text-[13px] font-semibold">已更新至最新版本</AlertTitle>
-          <AlertDescription className="text-xs">已原子替换本地目录并同步 .skill-lock.json。</AlertDescription>
-        </Alert>
-      )}
-      {update?.status === "auto" && skill.lockName && (
-        <Alert variant="success" className="mt-3.5 gap-2 px-[14px] py-[12px]" aria-label="技能更新">
-          <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-2">
-            <div className="min-w-0 flex-1">
-              <AlertTitle className="flex items-center gap-[7px] text-[13px] font-semibold">
-                <span className="update-dot" aria-hidden="true" />
-                <span>上游有新版本</span>
-              </AlertTitle>
-              <AlertDescription className="mt-1 text-xs leading-[18px]">纯文件技能，将原子替换目录并自动同步 .skill-lock.json</AlertDescription>
-            </div>
-            <div className="flex shrink-0 flex-wrap items-center gap-2">
-              <Button variant="outline" size="sm" disabled={updating} onClick={() => void openChanges()}>
-                查看改动
-              </Button>
-              {onUpdate && (
-                <Button
-                  size="sm"
-                  className="bg-skill-update-foreground text-white hover:bg-skill-update-foreground/90"
-                  disabled={updating}
-                  onClick={() => void onUpdate()}
-                >
-                  {updating && <Spinner data-icon="inline-start" role="presentation" aria-hidden="true" />}
-                  <span>{updating ? "正在更新…" : "立即更新"}</span>
-                </Button>
-              )}
-            </div>
-          </div>
-        </Alert>
+      {skill.lockName && onChangeVersion && (
+        <SkillProtection key={skill.lockName} name={skill.lockName} available={update?.status === "auto"}
+          busy={updating || linkBusy || !repositoryLookupReady} onChangeVersion={onChangeVersion} openChanges={openChanges} />
       )}
       {update?.status === "manual" && skill.lockName && (
         <Alert variant="warning" className="mt-3.5 gap-2 px-[14px] py-[12px]" aria-label="手动更新指引">

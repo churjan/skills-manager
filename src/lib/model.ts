@@ -15,6 +15,7 @@ export interface Skill {
   lockName: string | null
   modifiedAt: number | null
   installedAt: number | null
+  hasUpdateBackup?: boolean
 }
 
 export type SkillUpdateStatus = "latest" | "auto" | "manual"

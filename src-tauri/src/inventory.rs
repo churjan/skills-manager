@@ -54,6 +54,7 @@ pub struct Skill {
     pub lock_name: Option<String>,
     pub modified_at: Option<u64>,
     pub installed_at: Option<u64>,
+    pub has_update_backup: bool,
 }
 
 #[derive(Default, Serialize)]
@@ -214,6 +215,7 @@ impl Inventory {
                     repository: meta.repository,
                     version: meta.version,
                     lock_name: None,
+                    has_update_backup: false,
                     // Use the discovered directory itself so each source (including
                     // junctions) has its own timestamp. Editing SKILL.md must not reset it.
                     installed_at: directory_metadata.created().ok()
@@ -324,6 +326,14 @@ pub fn scan(home: &Path) -> Inventory {
         skill.lock_name = entry
             .filter(|(_, entry)| entry.tracked.is_some())
             .map(|(name, _)| name.clone());
+        // Replacing a managed directory changes its birth time. A newly added
+        // agent link is still a separate installation with its own timestamp.
+        if !skill.linked {
+            if let Some((_, installed)) = entry {
+                skill.installed_at = installed.installed_at.or(skill.installed_at);
+                skill.has_update_backup = installed.has_update_backup;
+            }
+        }
         if skill.repository.is_none() {
             skill.repository = entry
                 .map(|(_, entry)| entry.url.clone())

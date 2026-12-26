@@ -335,6 +335,7 @@ fn delete_skill_targets(
 
 #[tauri::command]
 pub async fn delete_skill(targets: Vec<PathBuf>, app: AppHandle) -> Result<DeleteReport, String> {
+    let _apply = crate::repository_search::updates::APPLY_GATE.lock().await;
     tauri::async_runtime::spawn_blocking(move || {
         let home = dirs::home_dir().ok_or("无法定位用户目录")?;
         let data_dir = crate::ai::data_dir()?;
