@@ -191,7 +191,7 @@ fn snapshot(home: &Path, name: &str, revision: &str) -> Result<(Tracked, bool, F
     if current.revision() != revision {
         return Err(CHANGED.into());
     }
-    let app_install = current.backup(home)?.is_some();
+    let app_install = current.backup(home)?.is_some() || current.local_baseline().is_some();
     let base = cached(home, &current.tracked);
     Ok((current.tracked, app_install, files, base))
 }

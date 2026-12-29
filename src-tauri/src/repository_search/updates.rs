@@ -430,7 +430,7 @@ fn map_search_error(data_dir: &Path, err: SearchError) -> String {
     }
 }
 
-fn format_utc_timestamp() -> String {
+pub(crate) fn format_utc_timestamp() -> String {
     let now = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .unwrap_or_default();
@@ -625,7 +625,7 @@ async fn apply_skill_update(
     crate::inventory::read_document(&staging.join("SKILL.md"))
         .map_err(|e| format!("下载的 SKILL.md 无效：{e}"))?;
 
-    current.install(home, data_dir, &staging, &upstream_sha)?;
+    current.install(home, data_dir, &staging, &upstream_sha, &commit_sha)?;
     staging_guard.disarm();
     let _ = fs::remove_dir(&tmp_root);
 
@@ -949,6 +949,7 @@ mod tests {
             serde_json::from_str(&fs::read_to_string(home.join(".agents/.skill-lock.json")).unwrap())
                 .unwrap();
         assert_eq!(lock["skills"]["demo"]["skillFolderHash"], "new-tree-sha");
+        assert_eq!(lock["skills"]["demo"]["commit"], commit);
         assert!(lock["skills"]["demo"]["updatedAt"].as_str().is_some());
         assert_eq!(lock["skills"]["other"]["skillFolderHash"], "keep");
         let updated = protection::Current::load(&home, "demo").unwrap();
@@ -958,6 +959,7 @@ mod tests {
         assert!(!skill_dir.join("references").exists());
         let restored: serde_json::Value = ai::read_json(&home.join(".agents"), ".skill-lock.json").unwrap();
         assert_eq!(restored["skills"]["demo"]["skillFolderHash"], "old-tree-sha");
+        assert!(restored["skills"]["demo"].get("commit").is_none());
         assert!(restored["skills"]["demo"].get("updatedAt").is_none());
     }
 

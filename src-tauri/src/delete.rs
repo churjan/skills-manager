@@ -28,7 +28,7 @@ fn is_strict_child(path: &Path, root: &Path) -> bool {
     p != r && p.starts_with(&r)
 }
 
-fn remove_link_only(link: &Path, expected_target: &Path) -> Result<(), String> {
+pub(crate) fn remove_link_only(link: &Path, expected_target: &Path) -> Result<(), String> {
     let meta = match fs::symlink_metadata(link) {
         Ok(meta) => meta,
         Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(()),

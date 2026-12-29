@@ -66,6 +66,10 @@ pub struct Tracked {
 }
 
 fn tracked(url: &str, entry: &serde_json::Value) -> Option<Tracked> {
+    // The updater follows the default branch. Never replace a pinned ref with HEAD.
+    if entry["ref"].as_str().is_some_and(|reference| !reference.is_empty()) {
+        return None;
+    }
     let repo = url.strip_prefix("https://github.com/")?.to_owned();
     let folder = entry["skillPath"]
         .as_str()?

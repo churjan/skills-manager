@@ -73,7 +73,7 @@ impl Trees<String> {
     }
 }
 
-fn tree_id(path: &Path) -> Result<String, String> {
+pub(crate) fn tree_id(path: &Path) -> Result<String, String> {
     Ok(tree_ids(path, None)?.raw)
 }
 
@@ -171,7 +171,7 @@ fn real_directory(path: &Path) -> Result<bool, String> {
     }
 }
 
-pub(super) fn ensure_directory(path: &Path) -> Result<(), String> {
+pub(crate) fn ensure_directory(path: &Path) -> Result<(), String> {
     if !real_directory(path)? {
         fs::create_dir(path).map_err(|e| format!("无法创建目录：{e}"))?;
     }
@@ -182,6 +182,8 @@ pub(super) fn ensure_directory(path: &Path) -> Result<(), String> {
 struct Backup {
     #[serde(default)]
     installed_at: Option<u64>,
+    #[serde(default)]
+    after_commit: Option<String>,
     previous: Value,
     before_tree: String,
     after_tree: String,
@@ -210,10 +212,16 @@ pub(super) struct Current {
     tree: Trees<String>,
 }
 
-fn updated_entry(previous: &Value, hash: &str, timestamp: &str) -> Value {
+fn updated_entry(previous: &Value, hash: &str, timestamp: &str, commit: Option<&str>) -> Value {
     let mut entry = previous.clone();
     entry["skillFolderHash"] = hash.into();
     entry["updatedAt"] = timestamp.into();
+    if let Some(commit) = commit {
+        entry["commit"] = commit.into();
+        if let Some(fields) = entry.as_object_mut() {
+            fields.remove("skillsManagerLocalTree");
+        }
+    }
     entry
 }
 
@@ -290,18 +298,27 @@ impl Current {
         let timestamp = self.entry["updatedAt"].as_str().ok_or(invalid)?;
         if self.revision_for(&backup.previous, &backup.before_tree) != backup.previous_revision
             || repository::installed_entry(&backup.previous).and_then(|e| e.tracked).is_none()
-            || updated_entry(&backup.previous, &self.tracked.hash, timestamp) != self.entry
+            || updated_entry(&backup.previous, &self.tracked.hash, timestamp, backup.after_commit.as_deref()) != self.entry
             || tree_id(&slot.join("files"))? != backup.before_tree {
             return Err(invalid.into());
         }
         Ok(Some(backup))
     }
 
+    fn local_baseline(&self) -> Option<&str> {
+        let saved = &self.entry["skillsManagerLocalTree"];
+        if saved["upstream"].as_str()? != self.tracked.hash {
+            return None;
+        }
+        saved["local"].as_str()
+    }
+
     fn inspect(&self, home: &Path) -> Result<Protection, String> {
         let backup = self.backup(home)?;
         // After an app update use the actual installed bytes as the baseline,
         // including on platforms that do not retain Git executable bits.
-        let baseline = backup.as_ref().map(|b| &b.after_tree).unwrap_or(&self.tracked.hash);
+        let baseline = backup.as_ref().map(|b| b.after_tree.as_str())
+            .or_else(|| self.local_baseline()).unwrap_or(&self.tracked.hash);
         let modified = !self.tree.matches(baseline);
         Ok(Protection {
             modified,
@@ -321,10 +338,11 @@ impl Current {
         Ok(())
     }
 
-    pub(super) fn install(&self, home: &Path, data: &Path, staging: &Path, hash: &str) -> Result<(), String> {
-        let next = updated_entry(&self.entry, hash, &format_utc_timestamp());
+    pub(super) fn install(&self, home: &Path, data: &Path, staging: &Path, hash: &str, commit: &str) -> Result<(), String> {
+        let next = updated_entry(&self.entry, hash, &format_utc_timestamp(), Some(commit));
         let slot = backup_path(home, &self.name, &next);
         let record = Backup {
+            after_commit: Some(commit.to_owned()),
             installed_at: installation_history(home, &self.name, &self.entry).0
                 .or_else(|| created_at(&self.path)),
             previous: self.entry.clone(),
@@ -467,7 +485,7 @@ mod tests {
 
     fn install(home: &Path, text: &str) {
         let incoming = stage(home, text);
-        current(home).install(home, home, &incoming, &tree_id(&incoming).unwrap()).unwrap();
+        current(home).install(home, home, &incoming, &tree_id(&incoming).unwrap(), "commit").unwrap();
     }
 
     fn lock(home: &Path) -> Value {
@@ -675,13 +693,13 @@ mod tests {
         let original = current(home);
         let incoming = stage(home, "new");
         fs::write(original.path.join("notes.md"), "keep").unwrap();
-        assert!(original.install(home, home, &incoming, "next").is_err());
+        assert!(original.install(home, home, &incoming, "next", "commit").is_err());
         assert_eq!(fs::read_to_string(original.path.join("notes.md")).unwrap(), "keep");
         let revised = current(home);
         let mut changed = lock(home);
         changed["skills"]["demo"]["sourceUrl"] = "https://github.com/other/demo".into();
         ai::write_json(&home.join(".agents"), LOCK, &changed).unwrap();
-        assert!(revised.install(home, home, &incoming, "next").is_err());
+        assert!(revised.install(home, home, &incoming, "next", "commit").is_err());
         assert_eq!(lock(home), changed);
         assert!(incoming.is_dir());
     }
@@ -749,7 +767,7 @@ mod tests {
         let external = home.join("external");
         fs::create_dir(&external).unwrap();
         crate::link_test_directory(&home.join(".agents").join(".skills-manager-backups"), &external);
-        assert!(original.install(home, home, &stage(home, "new"), "new").is_err());
+        assert!(original.install(home, home, &stage(home, "new"), "new", "commit").is_err());
         assert_eq!(external.read_dir().unwrap().count(), 0);
         assert_eq!(current(home).tree, original.tree);
         crate::link_test_directory(&original.path.join("linked-dir"), &external);

@@ -6,20 +6,6 @@ use std::{
     path::{Path, PathBuf},
 };
 
-const KNOWN: &[&str] = &[
-    ".agents",
-    ".codex",
-    ".cursor",
-    ".claude",
-    ".github",
-    ".gemini",
-    ".gemini/antigravity",
-    ".config/opencode",
-    ".codeium/windsurf",
-    ".roo",
-    ".kilocode",
-    ".opencode",
-];
 const EXCLUDED: &[&str] = &[
     ".system",
     ".git",
@@ -74,7 +60,7 @@ pub(crate) fn path_key(path: &Path) -> PathBuf {
     path.to_string_lossy().replace('/', "\\").to_lowercase().into()
 }
 
-fn excluded(path: &Path) -> bool {
+pub(crate) fn excluded(path: &Path) -> bool {
     path.components().any(|part| {
         let name = part.as_os_str().to_string_lossy();
         EXCLUDED.iter().any(|skip| name.eq_ignore_ascii_case(skip))
@@ -261,33 +247,49 @@ impl Inventory {
     }
 }
 
-pub fn scan(home: &Path) -> Inventory {
-    let mut inventory = Inventory::default();
+// Inventory stays independent of enabled installation targets. Look for skills directly
+// under a dot directory or one level deeper, without walking projects or skills.
+pub(crate) fn skill_roots(home: &Path) -> io::Result<Vec<(PathBuf, String)>> {
     let mut roots = BTreeMap::new();
     let mut add = |path: PathBuf, label: String| {
-        roots.entry(path_key(&path)).or_insert((path, label));
-    };
-    for &tool in KNOWN {
-        add(home.join(tool).join("skills"), tool.to_owned());
-    }
-    match fs::read_dir(home) {
-        Ok(entries) => {
-            for entry in entries {
-                match entry {
-                    Ok(entry) => {
-                        let name = entry.file_name().to_string_lossy().into_owned();
-                        if name.starts_with('.')
-                            && !excluded(&entry.path())
-                            && entry.path().is_dir()
-                        {
-                            add(entry.path().join("skills"), name);
-                        }
-                    }
-                    Err(error) => inventory.error(home, error),
-                }
-            }
+        if !excluded(&path) && path.is_dir() {
+            roots.entry(path_key(&path)).or_insert((path, label));
         }
-        Err(error) => inventory.error(home, error),
+    };
+    for entry in fs::read_dir(home)? {
+        let entry = entry?;
+        let Ok(name) = entry.file_name().into_string() else {
+            continue;
+        };
+        if !name.starts_with('.') || excluded(&entry.path()) || !entry.path().is_dir() {
+            continue;
+        }
+        add(entry.path().join("skills"), name.clone());
+        // Do not enumerate a redirected directory or tool-internal stores.
+        if !entry.file_type().is_ok_and(|kind| kind.is_dir()) {
+            continue;
+        }
+        let Ok(children) = fs::read_dir(entry.path()) else {
+            continue;
+        };
+        for child in children.flatten() {
+            if !child.file_type().is_ok_and(|kind| kind.is_dir()) {
+                continue;
+            }
+            let Ok(sub) = child.file_name().into_string() else {
+                continue;
+            };
+            if sub.starts_with('.')
+                || matches!(
+                    sub.to_ascii_lowercase().as_str(),
+                    "skills" | "memories" | "vendor_imports" | "tmp" | "backups"
+                )
+                || excluded(&child.path())
+            {
+                continue;
+            }
+            add(child.path().join("skills"), format!("{name}/{sub}"));
+        }
     }
     for (var, relative) in [
         ("CODEX_HOME", "skills"),
@@ -300,12 +302,26 @@ pub fn scan(home: &Path) -> Inventory {
             add(base.join(relative), var.to_owned());
         }
     }
-    for (root, label) in roots.values() {
-        match fs::symlink_metadata(root) {
-            Ok(_) => inventory.visit(root, root, label, &mut HashSet::new()),
-            Err(error) if error.kind() != io::ErrorKind::NotFound => inventory.error(root, error),
-            _ => {}
+    Ok(roots.into_values().collect())
+}
+
+#[cfg(test)]
+pub fn scan(home: &Path) -> Inventory {
+    scan_with_roots(home, &[])
+}
+
+pub fn scan_with_roots(home: &Path, extra: &[(PathBuf, String)]) -> Inventory {
+    let mut inventory = Inventory::default();
+    match skill_roots(home) {
+        Ok(roots) => {
+            let mut visited = HashSet::new();
+            for (root, label) in roots.iter().chain(extra) {
+                if visited.insert(path_key(root)) {
+                    inventory.visit(root, root, label, &mut HashSet::new());
+                }
+            }
         }
+        Err(error) => inventory.error(home, error),
     }
     inventory
         .skills
