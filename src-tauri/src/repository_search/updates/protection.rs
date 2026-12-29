@@ -1,6 +1,6 @@
 pub mod changes;
 
-use super::{format_utc_timestamp, validate_skill_name, APPLY_GATE, MAX_LOCAL_WALK_DEPTH, MAX_TOTAL_BYTES};
+use super::{format_utc_timestamp, validate_skill_name, ContentHash, APPLY_GATE, MAX_LOCAL_WALK_DEPTH, MAX_TOTAL_BYTES};
 use crate::{ai, repository};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -13,11 +13,12 @@ use std::{
 
 const LOCK: &str = ".skill-lock.json";
 const RECORD: &str = "record.json";
+const BACKUP_LIMIT: usize = 3;
 const CHANGED: &str = "文件或安装记录已变化，已停止操作，请重新检查";
 
 // Match Git's tree encoding locally, including binary blobs, executable bits and
 // the trailing slash used when ordering a directory relative to sibling files.
-fn object(kind: &str, bytes: &[u8]) -> [u8; 20] {
+pub(super) fn object(kind: &str, bytes: &[u8]) -> [u8; 20] {
     let mut digest = Sha1::new();
     digest.update(format!("{kind} {}\0", bytes.len()));
     digest.update(bytes);
@@ -154,12 +155,25 @@ fn scan_tree(path: &Path, tracked: Option<&repository::Tracked>, visit: &mut Vis
 
     let mut remaining = MAX_TOTAL_BYTES;
     let mut count = 0;
+    let mut portable = tracked.filter(|t| t.hash.len() == 64).map(|_| ContentHash::default());
     let id = walk(path, 0, &mut remaining, &mut count, tracked, &mut |child, mode, bytes, normalized| {
-        visit(child.strip_prefix(path).expect("child of scan root"), mode, bytes, normalized);
+        let relative = child.strip_prefix(path).expect("child of scan root");
+        if let Some(hash) = portable.as_mut() {
+            let key = relative.to_string_lossy().replace('\\', "/");
+            // An external lock cannot prove that excluded files or empty
+            // directories are disposable. Require explicit approval for them.
+            if mode == "40000" || ContentHash::excluded(&key) {
+                portable = None;
+            } else {
+                hash.add(&key, bytes.clone());
+            }
+        }
+        visit(relative, mode, bytes, normalized);
     })
         .map_err(|e| format!("无法完整检查技能目录，请手动处理：{e}"))?;
     let hex = |hash: [u8; 20]| hash.iter().map(|byte| format!("{byte:02x}")).collect();
-    Ok(Trees { raw: hex(id.raw), content: hex(id.content), upstream: hex(id.upstream) })
+    let upstream = portable.map(ContentHash::finish).unwrap_or_else(|| hex(id.upstream));
+    Ok(Trees { raw: hex(id.raw), content: hex(id.content), upstream })
 }
 
 fn real_directory(path: &Path) -> Result<bool, String> {
@@ -214,7 +228,12 @@ pub(super) struct Current {
 
 fn updated_entry(previous: &Value, hash: &str, timestamp: &str, commit: Option<&str>) -> Value {
     let mut entry = previous.clone();
-    entry["skillFolderHash"] = hash.into();
+    if previous.get("computedHash").is_some() && hash.len() == 64 {
+        entry["computedHash"] = hash.into();
+    }
+    if previous.get("skillFolderHash").is_some() || previous.get("computedHash").is_none() {
+        entry["skillFolderHash"] = hash.into();
+    }
     entry["updatedAt"] = timestamp.into();
     if let Some(commit) = commit {
         entry["commit"] = commit.into();
@@ -284,7 +303,11 @@ impl Current {
     }
 
     fn backup(&self, home: &Path) -> Result<Option<Backup>, String> {
-        let slot = backup_path(home, &self.name, &self.entry);
+        self.backup_for(home, &self.entry)
+    }
+
+    fn backup_for(&self, home: &Path, entry: &Value) -> Result<Option<Backup>, String> {
+        let slot = backup_path(home, &self.name, entry);
         if !real_directory(slot.parent().unwrap())? || !real_directory(&slot)? {
             return Ok(None);
         }
@@ -295,14 +318,41 @@ impl Current {
         }
         let backup: Backup = serde_json::from_slice(&fs::read(record).map_err(|_| invalid)?)
             .map_err(|_| invalid)?;
-        let timestamp = self.entry["updatedAt"].as_str().ok_or(invalid)?;
+        let timestamp = entry["updatedAt"].as_str().ok_or(invalid)?;
+        let hash = entry["skillFolderHash"].as_str().filter(|s| !s.is_empty())
+            .or_else(|| entry["computedHash"].as_str()).ok_or(invalid)?;
         if self.revision_for(&backup.previous, &backup.before_tree) != backup.previous_revision
             || repository::installed_entry(&backup.previous).and_then(|e| e.tracked).is_none()
-            || updated_entry(&backup.previous, &self.tracked.hash, timestamp, backup.after_commit.as_deref()) != self.entry
+            || updated_entry(&backup.previous, hash, timestamp, backup.after_commit.as_deref()) != *entry
             || tree_id(&slot.join("files"))? != backup.before_tree {
             return Err(invalid.into());
         }
         Ok(Some(backup))
+    }
+
+    // Called only after committing a new backup. Follow this installation's
+    // verified chain, never enumerate unrelated backups or recovery folders.
+    fn prune_history(&self, home: &Path, newest: &Path) {
+        let mut entry = self.entry.clone();
+        let mut seen = std::collections::HashSet::from([newest.to_owned()]);
+        let mut expired = Vec::new();
+        while let Ok(Some(backup)) = self.backup_for(home, &entry) {
+            let slot = backup_path(home, &self.name, &entry);
+            if !seen.insert(slot.clone()) {
+                return;
+            }
+            if seen.len() > BACKUP_LIMIT {
+                expired.push(slot);
+            }
+            entry = backup.previous;
+        }
+        for slot in expired.into_iter().rev() {
+            if fs::remove_dir_all(slot.join("files")).is_err()
+                || fs::remove_file(slot.join(RECORD)).is_err() {
+                break;
+            }
+            let _ = fs::remove_dir(slot);
+        }
     }
 
     fn local_baseline(&self) -> Option<&str> {
@@ -356,7 +406,9 @@ impl Current {
         let result = ai::write_json(&slot, RECORD, &record).and_then(|_| {
             self.replace(home, data, staging, &files, &record.after_tree, next)
         });
-        if result.is_err() && matches!(fs::symlink_metadata(&files), Err(e) if e.kind() == io::ErrorKind::NotFound) {
+        if result.is_ok() {
+            self.prune_history(home, &slot);
+        } else if matches!(fs::symlink_metadata(&files), Err(e) if e.kind() == io::ErrorKind::NotFound) {
             let _ = fs::remove_file(slot.join(RECORD));
             let _ = fs::remove_dir(slot);
         }
@@ -657,6 +709,27 @@ mod tests {
         fs::remove_file(original.path.join("refs.md")).unwrap();
         assert!(current(home).check_update(home, &approval).is_err());
         assert!(current(home).inspect(home).unwrap().modified);
+    }
+
+    #[test]
+    fn keeps_three_verified_backups_without_touching_other_directories() {
+        let temp = fixture();
+        let home = temp.path();
+        let root = home.join(".agents/.skills-manager-backups");
+        let unrelated = root.join("unrelated/files");
+        fs::create_dir_all(&unrelated).unwrap();
+        fs::write(unrelated.join("SKILL.md"), "untouched").unwrap();
+        for version in ["2", "3", "4", "5", "6"] {
+            install(home, version);
+        }
+        assert_eq!(fs::read_dir(&root).unwrap().count(), 4);
+        for expected in ["5", "4", "3"] {
+            let now = current(home);
+            now.rollback(home, home, &now.revision()).unwrap();
+            assert_eq!(fs::read_to_string(now.path.join("SKILL.md")).unwrap(), expected);
+        }
+        assert!(!current(home).inspect(home).unwrap().can_rollback);
+        assert_eq!(fs::read_to_string(unrelated.join("SKILL.md")).unwrap(), "untouched");
     }
 
     #[test]

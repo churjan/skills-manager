@@ -84,7 +84,7 @@ fn cached(home: &Path, tracked: &Tracked) -> Option<Files> {
         root.push(part);
     }
     let mut files = Files::new();
-    let ids = scan_tree(&root, None, &mut collect(&mut files)).ok()?;
+    let ids = scan_tree(&root, Some(tracked), &mut collect(&mut files)).ok()?;
     ids.matches(&tracked.hash).then_some(files)
 }
 

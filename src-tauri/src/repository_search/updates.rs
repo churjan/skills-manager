@@ -1,4 +1,6 @@
+mod content_hash;
 pub mod protection;
+use content_hash::ContentHash;
 
 use super::{
     lookup::{self, Lookup, SearchError},
@@ -33,6 +35,33 @@ struct RepoTree {
     folders: BTreeMap<String, Option<String>>,
     #[serde(default)]
     markers: BTreeMap<String, Vec<String>>,
+    #[serde(default)]
+    content_hashes: BTreeMap<String, String>,
+}
+
+#[derive(Serialize)]
+pub struct UpdateReport {
+    updates: BTreeMap<String, SkillUpdate>,
+    incomplete: bool,
+}
+
+impl RepoTree {
+    fn fresh(&self, now: u64, wanted: &[&str], force: bool) -> bool {
+        !force && self.checked_at <= now
+            && now < self.checked_at.saturating_add(UPDATE_TTL)
+            && wanted.iter().all(|folder| {
+                self.folders.contains_key(*folder) && self.markers.contains_key(*folder)
+            })
+    }
+
+    fn upstream(&self, skill: &repository::Tracked) -> Option<&str> {
+        let tree = self.folders.get(&skill.folder)?.as_deref()?;
+        match skill.hash.len() {
+            40 => Some(tree),
+            64 => self.content_hashes.get(&skill.folder).map(String::as_str),
+            _ => None,
+        }
+    }
 }
 
 type Cache = BTreeMap<String, RepoTree>;
@@ -296,8 +325,37 @@ async fn fetch(client: &Client, repo: &str) -> Result<Option<Tree>, SearchError>
     Ok(Some(lookup::checked(response)?.json().await?))
 }
 
+// Only content-hash installations need the bytes. Reuse a previously computed
+// digest for the same Git tree and verify blobs in case HEAD moves mid-scan.
+async fn remote_content_hash(
+    client: &Client, data: &Path, raw_base: &str, repo: &str, tree: &Tree, folder: &str,
+) -> Result<String, String> {
+    let mut hash = ContentHash::default();
+    let mut total = 0;
+    let mut files = 0;
+    let mut has_skill = false;
+    for entry in &tree.tree {
+        let Some(relative) = entry_relative_to_folder(&entry.path, folder) else { continue };
+        if entry.kind == "tree" || ContentHash::excluded(relative) { continue; }
+        files += 1;
+        if files > MAX_AUTO_BLOBS || entry.kind != "blob" || entry.mode == "120000" {
+            return Err("无法校验上游文件".into());
+        }
+        validate_relative_path(&entry.path)?;
+        let bytes = download_file(client, data, raw_base, repo, "HEAD", &entry.path, &mut total).await?;
+        let blob: String = protection::object("blob", &bytes).iter().map(|b| format!("{b:02x}")).collect();
+        if blob != entry.sha {
+            return Err("检查期间上游文件发生变化".into());
+        }
+        has_skill |= relative == "SKILL.md";
+        hash.add(relative, bytes);
+    }
+    if !has_skill { return Err("缺少 SKILL.md".into()); }
+    Ok(hash.finish())
+}
+
 #[tauri::command]
-pub async fn check_skill_updates() -> Result<BTreeMap<String, SkillUpdate>, String> {
+pub async fn check_skill_updates(force: bool) -> Result<UpdateReport, String> {
     let _updates = UPDATE_GATE.lock().await;
     let home = dirs::home_dir().ok_or("无法定位用户目录")?;
     let managed = home.join(".agents/skills");
@@ -307,60 +365,81 @@ pub async fn check_skill_updates() -> Result<BTreeMap<String, SkillUpdate>, Stri
         .filter_map(|(name, entry)| Some((name, entry.tracked?)))
         .collect();
     let mut groups = BTreeMap::<&str, Vec<&str>>::new();
+    let mut portable = BTreeSet::new();
     for (_, skill) in &tracked {
         groups.entry(&skill.repo).or_default().push(&skill.folder);
+        if skill.hash.len() == 64 {
+            portable.insert((skill.repo.as_str(), skill.folder.as_str()));
+        }
     }
     let dir = ai::data_dir()?;
     let mut cache: Cache = ai::read_json(&dir, UPDATES)?;
     let now = lookup::now();
     let mut client = None;
+    let mut incomplete = false;
     for (&repo, wanted) in &groups {
-        let fresh = cache.get(repo).is_some_and(|cached| {
-            cached.checked_at <= now
-                && now < cached.checked_at.saturating_add(UPDATE_TTL)
-                && wanted.iter().all(|folder| {
-                    cached.folders.contains_key(*folder) && cached.markers.contains_key(*folder)
-                })
-        });
-        if fresh {
+        let needs_hash = |folder: &str| portable.contains(&(repo, folder));
+        if cache.get(repo).is_some_and(|cached| cached.fresh(now, wanted, force)
+            && wanted.iter().all(|&f| !needs_hash(f) || cached.content_hashes.contains_key(f)
+                || cached.folders.get(f).is_some_and(Option::is_none))) {
             continue;
         }
         let _gate = SEARCH_GATE.lock().await;
         if lookup::load(&dir)?.rate_limit_until > now {
+            incomplete = true;
             break;
         }
         if client.is_none() {
             client = Some(super::client().await.map_err(|_| "无法创建网络连接")?);
         }
-        match fetch(client.as_ref().unwrap(), repo).await {
+        let client = client.as_ref().unwrap();
+        match fetch(client, repo).await {
             Ok(tree) => {
                 let folders = folders(tree.as_ref(), wanted);
                 let markers = folder_markers(tree.as_ref(), wanted);
+                let mut content_hashes = BTreeMap::new();
+                incomplete |= tree.as_ref().is_none_or(|t| t.truncated) || folders.values().any(Option::is_none);
+                if let Some(tree) = tree.as_ref().filter(|t| !t.truncated) {
+                    for (folder, sha) in &folders {
+                        if sha.is_none() || !needs_hash(folder) { continue; }
+                        if let Some(saved) = cache.get(repo).filter(|c| c.folders.get(folder) == Some(sha))
+                            .and_then(|c| c.content_hashes.get(folder)) {
+                            content_hashes.insert(folder.clone(), saved.clone());
+                            continue;
+                        }
+                        match remote_content_hash(client, &dir, "https://raw.githubusercontent.com", repo, tree, folder).await {
+                            Ok(hash) => { content_hashes.insert(folder.clone(), hash); }
+                            Err(_) => incomplete = true,
+                        }
+                    }
+                }
                 cache.insert(
                     repo.to_owned(),
                     RepoTree {
                         checked_at: now,
                         folders,
                         markers,
+                        content_hashes,
                     },
                 );
             }
             Err(SearchError::RateLimited(retry_at)) => {
                 lookup::store(&dir, "", &Lookup::RateLimited { retry_at }, false)?;
+                incomplete = true;
                 break;
             }
             // Keep any older result and retry this repository on the next scan.
-            Err(SearchError::Network) => {}
+            Err(SearchError::Network) => incomplete = true,
         }
     }
     cache.retain(|repo, _| groups.contains_key(repo.as_str()));
     ai::write_json(&dir, UPDATES, &cache)?;
-    Ok(tracked
+    let updates = tracked
         .iter()
         .filter_map(|(name, skill)| {
             let repo_cache = cache.get(&skill.repo)?;
-            let upstream = repo_cache.folders.get(&skill.folder)?.as_ref()?;
-            if *upstream == skill.hash {
+            let upstream = repo_cache.upstream(skill)?;
+            if upstream == skill.hash {
                 return Some((
                     name.clone(),
                     SkillUpdate {
@@ -386,7 +465,8 @@ pub async fn check_skill_updates() -> Result<BTreeMap<String, SkillUpdate>, Stri
             };
             Some((name.clone(), SkillUpdate { status, markers }))
         })
-        .collect())
+        .collect();
+    Ok(UpdateReport { updates, incomplete })
 }
 
 fn validate_skill_name(name: &str) -> Result<(), String> {
@@ -586,57 +666,68 @@ async fn apply_skill_update(
     let mut staging_guard = TempDirGuard::new(staging.clone());
 
     let mut total_bytes = 0usize;
+    let mut portable = (tracked.hash.len() == 64).then(ContentHash::default);
     for (repo_path, rel_path) in files {
-        let mut raw_url = Url::parse(raw_base).map_err(|_| "无效的下载基地址")?;
-        raw_url
-            .path_segments_mut()
-            .map_err(|_| "无效的下载基地址")?
-            .extend([owner, project, &commit_sha])
-            .extend(repo_path.split('/'));
-        let response = client
-            .get(raw_url)
-            .send()
-            .await
-            .map_err(|e| map_search_error(data_dir, e.into()))?;
-        let mut response =
-            lookup::checked(response).map_err(|e| map_search_error(data_dir, e))?;
-        let mut bytes = Vec::new();
-        while let Some(chunk) = response
-            .chunk()
-            .await
-            .map_err(|e| map_search_error(data_dir, e.into()))?
-        {
-            if bytes.len() + chunk.len() > MAX_FILE_BYTES {
-                return Err("单个文件超过 5 MiB 限制，已中止自动更新".into());
-            }
-            total_bytes = total_bytes.saturating_add(chunk.len());
-            if total_bytes > MAX_TOTAL_BYTES {
-                return Err("技能总大小超过 16 MiB 限制，已中止自动更新".into());
-            }
-            bytes.extend_from_slice(&chunk);
-        }
+        let bytes = download_file(client, data_dir, raw_base, &tracked.repo, &commit_sha, repo_path, &mut total_bytes).await?;
         let dest = staging.join(&rel_path);
         if let Some(parent) = dest.parent() {
             fs::create_dir_all(parent).map_err(|e| format!("无法创建目录：{e}"))?;
         }
         fs::write(&dest, &bytes).map_err(|e| format!("无法写入临时文件：{e}"))?;
+        if let Some(hash) = &mut portable {
+            hash.add(&rel_path.to_string_lossy().replace('\\', "/"), bytes);
+        }
     }
 
     crate::inventory::read_document(&staging.join("SKILL.md"))
         .map_err(|e| format!("下载的 SKILL.md 无效：{e}"))?;
 
-    current.install(home, data_dir, &staging, &upstream_sha, &commit_sha)?;
+    let content_hash = portable.map(ContentHash::finish);
+    let installed_hash = content_hash.as_ref().unwrap_or(&upstream_sha).clone();
+    if installed_hash == tracked.hash {
+        return Err("上游版本未变化，已保留本地文件".into());
+    }
+    current.install(home, data_dir, &staging, &installed_hash, &commit_sha)?;
     staging_guard.disarm();
     let _ = fs::remove_dir(&tmp_root);
 
     if let Ok(mut cache) = ai::read_json::<Cache>(data_dir, UPDATES) {
         let entry = cache.entry(tracked.repo.clone()).or_default();
-        entry.folders.insert(tracked.folder.clone(), Some(upstream_sha.clone()));
+        entry.folders.insert(tracked.folder.clone(), Some(upstream_sha));
+        if let Some(hash) = &content_hash {
+            entry.content_hashes.insert(tracked.folder.clone(), hash.clone());
+        } else {
+            entry.content_hashes.remove(&tracked.folder);
+        }
         entry.markers.insert(tracked.folder.clone(), Vec::new());
         let _ = ai::write_json(data_dir, UPDATES, &cache);
     }
 
-    Ok(upstream_sha)
+    Ok(installed_hash)
+}
+
+async fn download_file(
+    client: &Client, data: &Path, raw_base: &str, repo: &str, revision: &str,
+    path: &str, total: &mut usize,
+) -> Result<Vec<u8>, String> {
+    let mut url = Url::parse(raw_base).map_err(|_| "无效的下载基地址")?;
+    url.path_segments_mut().map_err(|_| "无效的下载基地址")?
+        .extend(repo.split('/')).push(revision).extend(path.split('/'));
+    let error = |e| map_search_error(data, e);
+    let response = client.get(url).send().await.map_err(|e| error(e.into()))?;
+    let mut response = lookup::checked(response).map_err(error)?;
+    let mut bytes = Vec::new();
+    while let Some(chunk) = response.chunk().await.map_err(|e| error(e.into()))? {
+        if bytes.len() + chunk.len() > MAX_FILE_BYTES {
+            return Err("单个文件超过 5 MiB 限制，已中止自动更新".into());
+        }
+        *total = total.saturating_add(chunk.len());
+        if *total > MAX_TOTAL_BYTES {
+            return Err("技能总大小超过 16 MiB 限制，已中止自动更新".into());
+        }
+        bytes.extend_from_slice(&chunk);
+    }
+    Ok(bytes)
 }
 
 #[tauri::command]
@@ -876,6 +967,82 @@ mod tests {
         assert_eq!(fetch("skills/my skill"), Some(expected.timestamp_millis()));
         assert_eq!(fetch(""), None);
         server.join().unwrap();
+    }
+
+    #[test]
+    fn manual_checks_bypass_fresh_tree_cache_and_hashes_are_never_mixed() {
+        let mut cache = RepoTree { checked_at: 10, ..Default::default() };
+        let mut skill = repository::Tracked {
+            repo: "org/demo".into(), folder: "demo".into(), hash: "a".repeat(40),
+        };
+        cache.folders.insert("demo".into(), Some(skill.hash.clone()));
+        cache.markers.insert("demo".into(), vec![]);
+        assert!(cache.fresh(11, &["demo"], false));
+        assert!(!cache.fresh(11, &["demo"], true));
+        assert!(!cache.fresh(10 + UPDATE_TTL, &["demo"], false));
+        assert_eq!(cache.upstream(&skill), Some(skill.hash.as_str()));
+        skill.hash = "b".repeat(64);
+        assert_eq!(cache.upstream(&skill), None);
+        cache.content_hashes.insert("demo".into(), skill.hash.clone());
+        assert_eq!(cache.upstream(&skill), Some(skill.hash.as_str()));
+        skill.hash = "unknown".into();
+        assert_eq!(cache.upstream(&skill), None);
+    }
+
+    #[test]
+    fn portable_hash_matches_upstream_and_survives_update_and_rollback() {
+        let temp = tempfile::tempdir().unwrap();
+        let home = temp.path();
+        let data = home.join("data");
+        let path = home.join(".agents/skills/demo");
+        fs::create_dir_all(&path).unwrap();
+        fs::write(path.join("SKILL.md"), "# hi\r\n").unwrap();
+        let old = "93c36952d8843b33e68ae970ebabcc03e1687c9bb0dd1ecaf357060318952f55";
+        let record = json!({"source":"org/tool", "sourceType":"github",
+            "skillPath":"demo/SKILL.md", "computedHash":old});
+        ai::write_json(&home.join(".agents"), ".skill-lock.json", &json!({"skills":{"demo":record}})).unwrap();
+        let current = protection::Current::load(home, "demo").unwrap();
+        let approval = protection::Approval { revision: current.revision(), confirm_modified: false };
+        current.check_update(home, &approval).unwrap();
+        let commit = "1".repeat(40);
+        let text = "---\nname: demo\n---\nnew";
+        let blob: String = protection::object("blob", text.as_bytes()).iter().map(|b| format!("{b:02x}")).collect();
+        let body = json!({"sha":"root","tree":[
+            {"path":"demo", "type":"tree", "sha":"tree"},
+            {"path":"demo/SKILL.md","type":"blob","sha":blob}
+        ]});
+        let (base, server) = spawn_mock_github(vec![
+            ("/org/tool/HEAD/demo/SKILL.md".into(), "text/plain", text.into()),
+            ("/repos/org/tool/commits/HEAD".into(), "text/plain", commit.clone()),
+            (format!("/repos/org/tool/git/trees/{commit}?recursive=1"), "application/json", body.to_string()),
+            (format!("/org/tool/{commit}/demo/SKILL.md"), "text/plain", text.into()),
+        ]);
+        let client = Client::builder().no_proxy().build().unwrap();
+        let tree: Tree = serde_json::from_value(body).unwrap();
+        let hash = tauri::async_runtime::block_on(remote_content_hash(
+            &client, &data, &base, "org/tool", &tree, "demo",
+        )).unwrap();
+        assert_eq!(hash.len(), 64);
+        assert_ne!(hash, old);
+        let updated = tauri::async_runtime::block_on(apply_skill_update(
+            home, &data, &client, &base, &base, "demo", &approval,
+        )).unwrap();
+        server.join().unwrap();
+        assert_eq!(hash, updated);
+        let current = protection::Current::load(home, "demo").unwrap();
+        assert_eq!(current.tracked.hash, hash);
+        current.rollback(home, &data, &current.revision()).unwrap();
+        let lock: serde_json::Value = ai::read_json(&home.join(".agents"), ".skill-lock.json").unwrap();
+        assert_eq!(lock["skills"]["demo"], record);
+        fs::write(path.join("metadata.json"), "local-only").unwrap();
+        let with_metadata = protection::Current::load(home, "demo").unwrap();
+        let edit = protection::Approval { revision: with_metadata.revision(), confirm_modified: false };
+        assert!(with_metadata.check_update(home, &edit).is_err());
+        fs::remove_file(path.join("metadata.json")).unwrap();
+        fs::write(path.join("SKILL.md"), "edited").unwrap();
+        let current = protection::Current::load(home, "demo").unwrap();
+        let edit = protection::Approval { revision: current.revision(), confirm_modified: false };
+        assert!(current.check_update(home, &edit).is_err());
     }
 
     #[test]

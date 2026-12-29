@@ -76,8 +76,13 @@ fn tracked(url: &str, entry: &serde_json::Value) -> Option<Tracked> {
         .strip_suffix("SKILL.md")?
         .trim_end_matches('/')
         .to_owned();
-    let hash = entry["skillFolderHash"].as_str()?;
-    (!hash.is_empty()).then(|| Tracked { repo, folder, hash: hash.to_owned() })
+    let hash = entry["skillFolderHash"].as_str().filter(|s| !s.is_empty())
+        .or_else(|| entry["computedHash"].as_str().filter(|s| s.len() == 64
+            && entry["computedHashScope"] != "skill-file"))?;
+    if matches!(hash.len(), 40 | 64) && !hash.bytes().all(|c| c.is_ascii_hexdigit()) {
+        return None;
+    }
+    Some(Tracked { repo, folder, hash: hash.to_ascii_lowercase() })
 }
 
 pub fn installed(home: &Path) -> HashMap<String, Installed> {

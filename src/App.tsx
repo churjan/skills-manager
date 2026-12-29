@@ -35,6 +35,7 @@ import { acceptRepositoryCorrections, findRepository, hydrateRepositoryLookups, 
 import type { SettingsView } from "@/lib/aiModels"
 import { compareSkills, readSkillSort, saveSkillSort, type SkillSort } from "@/lib/skillSort"
 import { buildSkillList, repositorySlug } from "@/lib/skillGroups"
+import { updateBatch, updateTargets } from "@/lib/batchUpdates"
 
 const initial: Inventory = { skills: [], errors: [] }
 const SEEN_KEY = "seen-new-skills"
@@ -145,6 +146,8 @@ export function App() {
   }, [favorites])
   const [updates, setUpdates] = useState<Record<string, SkillUpdate>>({})
   const updatePass = useRef(0)
+  const [batchRunning, setBatchRunning] = useState(false)
+  const [checking, setChecking] = useState(false)
   const [updatingLocks, setUpdatingLocks] = useState<Set<string>>(() => new Set())
   const [recentlyUpdated, setRecentlyUpdated] = useState<Set<string>>(() => new Set())
   const [updateNotice, setUpdateNotice] = useState<{ tone: "success" | "error"; message: string } | null>(null)
@@ -236,13 +239,14 @@ export function App() {
     setAiError("")
   }
 
-  async function refresh(animate = false) {
+  async function refresh(force = false) {
     if (lock.current) return
     lock.current = true
     ++repositoryPass.current
     setBusy(true)
-    if (animate) {
+    if (force) {
       setSpinning(true)
+      setUpdateNotice(null)
       clearRecentlyUpdated()
     }
     setError("")
@@ -276,9 +280,19 @@ export function App() {
       if (lookups.status === "fulfilled") hydrateRepositoryLookups(lookups.value)
       void checkRepositories(next.skills)
       const pass = ++updatePass.current
-      void invoke<Record<string, SkillUpdate>>("check_skill_updates")
-        .then(result => { if (pass === updatePass.current) setUpdates(result) })
-        .catch(() => { /* Update status is optional and retried on the next scan. */ })
+      setChecking(true)
+      void invoke<{ updates: Record<string, SkillUpdate>; incomplete: boolean }>("check_skill_updates", { force })
+        .then(result => {
+          if (pass !== updatePass.current) return
+          setUpdates(result.updates)
+          if (force && result.incomplete) {
+            setUpdateNotice({ tone: "error", message: "部分仓库未能检查，更新结果可能不完整，请稍后重试" })
+          }
+        })
+        .catch(() => {
+          if (force && pass === updatePass.current) setUpdateNotice({ tone: "error", message: "检查更新失败，请稍后重试" })
+        })
+        .finally(() => { if (pass === updatePass.current) setChecking(false) })
       if (settings.status === "fulfilled") applySettings(settings.value, next.skills, cache.status === "fulfilled" ? cache.value : undefined)
       else setAiError(String(settings.reason))
       if (cache.status === "rejected") setAiError(String(cache.reason))
@@ -382,6 +396,9 @@ export function App() {
   }, [sources, queryMatchedGroups])
 
   const visibleGroups = useMemo(() => filterByRoot(dirBaseGroups, root), [dirBaseGroups, root])
+  const targets = useMemo(() => updateTargets(visibleGroups.filter(item =>
+    !root || root === FAVORITES_ROOT || item.directories.some(d => d.root === root && d.lockName === item.lockName)
+  )), [visibleGroups, root])
 
   // Search temporarily flattens results without touching either set of folds.
   const grouped = view === "repository" && !searching
@@ -457,6 +474,28 @@ export function App() {
   const selectedUpdate = selectedLockName ? updates[selectedLockName] : undefined
   const changingVersion = Boolean(selectedLockName && updatingLocks.has(selectedLockName))
 
+  async function updateAll() {
+    if (lock.current || checking || updatingLocks.size || !targets.size) return
+    lock.current = true
+    setBatchRunning(true)
+    setUpdateNotice(null)
+    try {
+      const result = await updateBatch(targets, name => setUpdatingLocks(new Set([name])))
+      for (const name of result.updated) markRecentlyUpdated(name)
+      setUpdates(previous => {
+        const next = { ...previous }
+        for (const name of result.updated) next[name] = { status: "latest" }
+        return next
+      })
+      setUpdateNotice({ tone: result.failed.length ? "error" : "success", message: result.message })
+    } finally {
+      setUpdatingLocks(new Set())
+      setBatchRunning(false)
+      lock.current = false
+      await refresh()
+    }
+  }
+
   async function changeVersion(lockName: string, skillName: string, action: VersionAction) {
     if (updatingLocks.has(lockName) || lock.current) throw new Error("请等待当前操作完成")
     const rollback = action.type === "rollback"
@@ -472,6 +511,7 @@ export function App() {
         markRecentlyUpdated(lockName)
       }
       ++updatePass.current
+      setChecking(false)
       setUpdates(previous => {
         const next = { ...previous }
         if (rollback) delete next[lockName]
@@ -502,7 +542,7 @@ export function App() {
     setFilterUnread(false)
     changeQuery("")
     setUpdateNotice({ tone: "success", message: names.length === 1 ? `已安装 ${names[0]}` : `已安装 ${names.length} 个技能` })
-    void refresh(true)
+    void refresh()
   }
 
   async function handleDeleteTargets(skillName: string, targetPaths: string[], deletingAll: boolean) {
@@ -568,7 +608,7 @@ export function App() {
         </IconTooltip>
       </div>
       <IconTooltip label="设置" side="right">
-        <Button variant="ghost" size="icon" aria-label="设置" onClick={() => setShowSettings(true)}>
+        <Button variant="ghost" size="icon" aria-label="设置" disabled={batchRunning} onClick={() => setShowSettings(true)}>
           <SettingsIcon />
         </Button>
       </IconTooltip>
@@ -579,6 +619,14 @@ export function App() {
         <div className="topbar-heading">
           <h1 className="topbar-title" title={sourceName}>{sourceName}</h1>
           <span className="topbar-count">{visibleGroups.length}</span>
+          {filterUpdate && (batchRunning || [...targets.values()].includes("auto")) && (
+            <Button size="xs" variant="outline" className="shrink-0"
+              title="仅更新当前筛选范围内的技能，跳过本地修改和需手动更新的技能"
+              disabled={busy || checking || batchRunning || updatingLocks.size > 0}
+              onClick={() => void updateAll()}>
+              {batchRunning ? "更新中…" : "全部更新"}
+            </Button>
+          )}
         </div>
 
         <div className="topbar-controls">
@@ -599,21 +647,21 @@ export function App() {
             />
           </div>
 
-          <Button className="h-[32px] gap-[5px] px-[11px] text-[12px]" disabled={busy} onClick={() => setShowInstall(true)}>
+          <Button className="h-[32px] gap-[5px] px-[11px] text-[12px]" disabled={busy || batchRunning} onClick={() => setShowInstall(true)}>
             <Plus />安装技能
           </Button>
-          <IconTooltip label="重新扫描" side="bottom">
+          <IconTooltip label="重新扫描并检查更新" side="bottom">
             <Button
               variant="outline"
               size="icon"
-              disabled={busy}
-              aria-label="重新扫描"
+              disabled={busy || batchRunning || (spinning && checking)}
+              aria-label="重新扫描并检查更新"
               className="topbar-refresh-btn disabled:opacity-100"
               onClick={() => void refresh(true)}
             >
               <RefreshCw
                 className={spinning ? "refresh-spin" : ""}
-                onAnimationIteration={() => { if (!busy) setSpinning(false) }}
+                onAnimationIteration={() => { if (!busy && !checking) setSpinning(false) }}
               />
             </Button>
           </IconTooltip>
@@ -843,7 +891,7 @@ export function App() {
               description={selectedSkill.description}
               aiSummary={automatic ? summaries[selectedSkill.digest]?.trim() : undefined}
               update={selectedUpdate}
-              updating={changingVersion}
+              updating={changingVersion || batchRunning}
               onChangeVersion={selectedLockName ? action => changeVersion(selectedLockName, selectedSkill.name, action) : undefined}
               onRemoveLink={handleRemoveLink}
               onDeleteTargets={(targets, deletingAll) => handleDeleteTargets(selectedSkill.name, targets, deletingAll)}

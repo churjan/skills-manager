@@ -50,7 +50,7 @@ Available for **Windows** as an installer and a portable executable. Both run wi
 3. Click an agent icon on the left to filter skills, or press `Ctrl+F` to search.
 4. Select a skill to read its description and full instructions. Click “打开实际目录” (Open actual folder) to view its files.
 
-After adding or removing skills outside the app, click the refresh button at the top right of the skill list to scan again. To update the app, close it and run the new installer or replace the portable `skills-manager.exe`.
+Click Refresh at the top right of the skill list to rescan local directories and check upstream without waiting for the 24-hour cache to expire. To update the app, close it and run the new installer or replace the portable `skills-manager.exe`.
 
 ### Install skills
 
@@ -86,7 +86,9 @@ If an update is available and the files differ from the installed version, choos
 
 Click “一键回滚” (Roll back) to restore the previous directory and its installation record offline. If you have edited the skill since updating, save your edits elsewhere and restore the just-installed contents before clicking “重新检查” (Check again). Rollback requires a valid backup and a matching installation record.
 
-Each in-app update keeps a backup in `.agents/.skills-manager-backups/` under your home directory. Rolling back consumes one backup at a time. Unused backups take up disk space and remain after you delete the skill. Updates made manually or through the CLI are outside this protection.
+Select “更新” (Updates) to see “全部更新” (Update all) when eligible skills are available. The action respects your filters and search and updates each installation once. It skips local edits, complex dependencies, and skills that cannot be verified. A backup or update failure does not interrupt the remaining updates.
+
+After each successful update, the app retains the latest three verified backups in each skill’s history under `.agents/.skills-manager-backups/` in your home directory. Rolling back consumes one backup at a time. Backups remain after you delete the skill. Updates made manually or through the CLI are outside this protection.
 
 ## Generate Chinese summaries
 
