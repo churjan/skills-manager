@@ -19,7 +19,8 @@
 ## Features
 
 - **Browse in one place**: Filter installed skills by agent, search them, and read their full instructions.
-- **Group by repository** puts skills from the same GitHub repository in a collapsed folder by default. Click the row or search by owner or repository name to expand it. Blue dots mark new skills and green dots indicate available updates. The tabs next to the title switch between grouped and flat views.
+- **Install skills** from skills.sh, public GitHub repositories, local folders, or ZIP files. Preview instructions, select multiple skills, and share them with other agents.
+- **List view** groups multiple skills from the same GitHub repository in a collapsed folder by default. Click the row to expand it. Blue dots mark new skills and green dots indicate available updates. The “视图” (View) menu at the top right remembers your sorting and grouping preferences. Search results appear in a flat list. Clearing the search restores your groups and their expanded or collapsed state.
 - **Chinese summaries**: Connect your own AI model to automatically generate short Chinese descriptions of each skill.
 - **Find the source**: Open a skill's local folder or visit its identified source repository using the GitHub icon.
 
@@ -49,7 +50,25 @@ Available for **Windows** as an installer and a portable executable. Both run wi
 3. Click an agent icon on the left to filter skills, or press `Ctrl+F` to search.
 4. Select a skill to read its description and full instructions. Click “打开实际目录” (Open actual folder) to view its files.
 
-After adding or removing skills, click the refresh button at the top right of the skill list to scan again. To update the app, close it and run the new installer or replace the portable `skills-manager.exe`.
+After adding or removing skills outside the app, click the refresh button at the top right of the skill list to scan again. To update the app, close it and run the new installer or replace the portable `skills-manager.exe`.
+
+### Install skills
+
+Click “＋ 安装技能” (Install skills) and choose a source.
+
+- **Online search** searches skills.sh by keyword. You can also paste a skill URL or a command such as `npx skills add vercel-labs/agent-skills --skill web-design-guidelines`. The app reads the source and skill names without running the command.
+- **GitHub** accepts a public repository in `owner/repo` form, a repository URL, or a link to a subdirectory. Choose a branch and preview the skill's `SKILL.md`. The download uses the same commit as the preview.
+- **Local import** accepts a folder or ZIP file by drag and drop or file picker. The app finds `SKILL.md` files and copies the selected skills with their supporting files. It does not run scripts or install dependencies.
+
+Choose which apps appear in **安装到** (Install to) under **设置 → Agent 管理** (Settings → Manage agents), also accessible from the dropdown. Initial suggestions follow the Vercel Skills detection rules for home directories, environment overrides and the app’s current working directory. Configuration folders left after an uninstall can still trigger detection. Detection preserves saved choices. Disabling an agent leaves existing files, links and the normal inventory scan intact.
+
+The installer stores one copy in **Agents** (`~/.agents/skills/`). Codex, Cursor, Cline, Warp and Devin read it directly. Their switches control visibility only. Select separate destinations such as Claude Code or OpenClaw to create links. The installer remembers the selected directories.
+
+[Global destinations](docs/agent-directories.md) follow the Vercel Skills registry bundled with each release. Search by name or path, or use **添加自定义目录** for other tools. Removing a custom directory from settings leaves the files intact.
+
+Select the skills you trust and click Install. The app stores a single copy and links the selected directories to it using directory junctions on Windows or symbolic links on macOS. Installed skills are disabled in the results. A destination conflict stops installation. The list refreshes automatically after installation.
+
+The app records GitHub installations in `~/.agents/.skill-lock.json` and checks for updates on the default branch. Other branches stay pinned to the selected revision. Local imports leave the originals untouched and do not subscribe to remote updates.
 
 ### How Skills Manager identifies repositories
 
@@ -73,7 +92,7 @@ Each in-app update keeps a backup in `.agents/.skills-manager-backups/` under yo
 
 **To automatically generate short Chinese skill descriptions, first configure your own AI model and API key.**
 
-1. Click the gear icon in the bottom left to open “AI 设置” (AI settings).
+1. Click the gear icon in the bottom left and open “设置 → AI 模型” (Settings → AI models).
 2. Click “添加模型” (Add model), choose a provider and model, and enter your API key. Click “测试模型” (Test model), then save after the test succeeds.
 3. Choose “使用的模型” (Active model), enable “自动生成技能介绍” (Automatically generate skill descriptions), and click “保存” (Save).
 

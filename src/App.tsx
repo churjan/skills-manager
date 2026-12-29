@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import Highlighter from "react-highlight-words"
 import githubIcon from "@lobehub/icons-static-svg/icons/github.svg"
 import { invoke, isTauri } from "@tauri-apps/api/core"
-import { ArrowDown, ArrowDownAZ, ChevronRight, Clock, LayoutGrid, List, ListTree, RefreshCw, Search, Settings as SettingsIcon, Star, X } from "lucide-react"
+import { ChevronRight, LayoutGrid, Plus, RefreshCw, Search, Settings as SettingsIcon, Star, X } from "lucide-react"
 import { Alert } from "@/components/ui/alert"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
@@ -12,7 +12,7 @@ import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/component
 import { Empty, EmptyContent, EmptyDescription } from "@/components/ui/empty"
 import { Sheet, SheetClose, SheetContent, SheetHeader, SheetTitle } from "@/components/ui/sheet"
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table"
-import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
+import { SkillViewMenu, type SkillView } from "@/components/SkillViewMenu"
 import { Toggle } from "@/components/ui/toggle"
 import { IconTooltip } from "@/components/ui/icon-tooltip"
 import type { VersionAction } from "@/components/SkillProtection"
@@ -30,11 +30,11 @@ import { useSummaryQueue } from "@/hooks/useSummaryQueue"
 import { SummaryBar, SummaryIndicator } from "@/components/SummaryBar"
 import { groupSkillDirectories, hasUpdate, matches, type Inventory, type Skill, type SkillUpdate } from "@/lib/model"
 import { AiSettings } from "@/pages/AiSettings"
+import { InstallSkillsDialog } from "@/components/InstallSkillsDialog"
 import { acceptRepositoryCorrections, findRepository, hydrateRepositoryLookups, retainRepositoryLookups, type RepositoryCorrection, type RepositoryLookupCache } from "@/lib/repositories"
 import type { SettingsView } from "@/lib/aiModels"
 import { compareSkills, readSkillSort, saveSkillSort, type SkillSort } from "@/lib/skillSort"
 import { buildSkillList, repositorySlug } from "@/lib/skillGroups"
-import { Select, SelectButton, SelectContent, SelectGroup, SelectItem, SelectLabel } from "@/components/ui/select"
 
 const initial: Inventory = { skills: [], errors: [] }
 const SEEN_KEY = "seen-new-skills"
@@ -117,7 +117,7 @@ export function App() {
   const [filterUpdate, setFilterUpdate] = useState(false)
   const [filterUnread, setFilterUnread] = useState(false)
   const [sortOrder, setSortOrder] = useState<SkillSort>(readSkillSort)
-  const [view, setView] = useState<"repository" | "flat">(() => {
+  const [view, setView] = useState<SkillView>(() => {
     try { return localStorage.getItem(VIEW_KEY) === "flat" ? "flat" : "repository" }
     catch { return "repository" }
   })
@@ -129,6 +129,8 @@ export function App() {
   const lock = useRef(false)
   const search = useRef<HTMLInputElement>(null)
   const [showSettings, setShowSettings] = useState(false)
+  const [targetVersion, setTargetVersion] = useState(0)
+  const [showInstall, setShowInstall] = useState(false)
   const [configured, setConfigured] = useState(false)
   const [automatic, setAutomatic] = useState(false)
   const [aiError, setAiError] = useState("")
@@ -381,12 +383,13 @@ export function App() {
 
   const visibleGroups = useMemo(() => filterByRoot(dirBaseGroups, root), [dirBaseGroups, root])
 
-  // Reveal search and status matches without losing the normal browsing folds.
-  const filtering = searching || filterUpdate || filterUnread || root === FAVORITES_ROOT
+  // Search temporarily flattens results without touching either set of folds.
+  const grouped = view === "repository" && !searching
+  const filtering = filterUpdate || filterUnread || root === FAVORITES_ROOT
   const exceptions = filtering ? filteredCollapsed : expandedRepositories
   const { rows, skills: visibleSkills } = useMemo(
-    () => buildSkillList(visibleGroups, view === "repository", exceptions, sortOrder, filtering),
-    [visibleGroups, view, exceptions, sortOrder, filtering],
+    () => buildSkillList(visibleGroups, grouped, exceptions, sortOrder, filtering),
+    [visibleGroups, grouped, exceptions, sortOrder, filtering],
   )
 
   function toggleRepository(repository: string) {
@@ -409,7 +412,6 @@ export function App() {
   function changeQuery(value: string) {
     setQuery(value)
     setSearchKey("")
-    setFilteredCollapsed(new Set())
   }
 
   function handleSearchKey(event: React.KeyboardEvent<HTMLInputElement | HTMLTableRowElement>, index = searchIndex) {
@@ -493,6 +495,16 @@ export function App() {
     await refresh(false)
   }
 
+  function handleInstalled(names: string[]) {
+    setShowInstall(false)
+    setRoot("")
+    setFilterUpdate(false)
+    setFilterUnread(false)
+    changeQuery("")
+    setUpdateNotice({ tone: "success", message: names.length === 1 ? `已安装 ${names[0]}` : `已安装 ${names.length} 个技能` })
+    void refresh(true)
+  }
+
   async function handleDeleteTargets(skillName: string, targetPaths: string[], deletingAll: boolean) {
     const result = await invoke<{ removedLinks: number; recycledDirs: number }>("delete_skill", { targets: targetPaths })
     setFavorites(previous => setFavoriteTargets(previous, targetPaths, false))
@@ -508,7 +520,6 @@ export function App() {
     await refresh(false)
   }
 
-  const sortLabel = sortOrder === "modified" ? "本地变更" : "字母顺序"
   const sourceLabel = sources.find(([path]) => path === root)?.[1]
   const sourceName = root === FAVORITES_ROOT ? "收藏" : sourceLabel ? agentSource(sourceLabel).name : "全部"
   const errors = [...(error ? [error] : []), ...report.errors]
@@ -556,36 +567,18 @@ export function App() {
           </Button>
         </IconTooltip>
       </div>
-      <IconTooltip label="AI 设置" side="right">
-        <Button variant="ghost" size="icon" aria-label="AI 设置" onClick={() => setShowSettings(true)}>
+      <IconTooltip label="设置" side="right">
+        <Button variant="ghost" size="icon" aria-label="设置" onClick={() => setShowSettings(true)}>
           <SettingsIcon />
         </Button>
       </IconTooltip>
     </nav>
 
-    <Tabs
-      render={<section aria-label="技能一览表" />}
-      className="main-table-pane gap-0"
-      value={view}
-      onValueChange={value => {
-        if (value !== "repository" && value !== "flat") return
-        setView(value)
-        setSearchKey("")
-        try { localStorage.setItem(VIEW_KEY, value) } catch { /* Session only. */ }
-      }}
-    >
+    <section aria-label="技能一览表" className="main-table-pane">
       <div className="table-topbar">
         <div className="topbar-heading">
           <h1 className="topbar-title" title={sourceName}>{sourceName}</h1>
           <span className="topbar-count">{visibleGroups.length}</span>
-          <TabsList className="view-tabs" aria-label="技能视图" activateOnFocus>
-            <TabsTrigger value="repository" aria-controls="skill-view-panel">
-              <ListTree data-icon="inline-start" />按仓库
-            </TabsTrigger>
-            <TabsTrigger value="flat" aria-controls="skill-view-panel">
-              <List data-icon="inline-start" />平铺
-            </TabsTrigger>
-          </TabsList>
         </div>
 
         <div className="topbar-controls">
@@ -606,6 +599,9 @@ export function App() {
             />
           </div>
 
+          <Button className="h-[32px] gap-[5px] px-[11px] text-[12px]" disabled={busy} onClick={() => setShowInstall(true)}>
+            <Plus />安装技能
+          </Button>
           <IconTooltip label="重新扫描" side="bottom">
             <Button
               variant="outline"
@@ -622,7 +618,7 @@ export function App() {
             </Button>
           </IconTooltip>
 
-          {statusUpdateCount > 0 && (
+          {(filterUpdate || statusUpdateCount > 0) && (
             <Toggle
               size="sm"
               variant="outline"
@@ -637,7 +633,7 @@ export function App() {
             </Toggle>
           )}
 
-          {statusUnreadCount > 0 && (
+          {(filterUnread || statusUnreadCount > 0) && (
             <Toggle
               size="sm"
               variant="outline"
@@ -652,28 +648,19 @@ export function App() {
             </Toggle>
           )}
 
-          <Select value={sortOrder} onValueChange={value => {
-            if (value !== "modified" && value !== "alphabetical") return
-            setSortOrder(value)
-            saveSkillSort(value)
-          }}>
-            <SelectButton
-              render={<Button variant="outline" size="sm" className="topbar-sort-btn" />}
-              aria-label="技能排序"
-              title={"排序：" + sortLabel}
-            >
-              {sortOrder === "modified" ? <Clock data-icon="inline-start" /> : <ArrowDownAZ data-icon="inline-start" />}
-              <span>{sortLabel}</span>
-              {sortOrder === "modified" && <ArrowDown data-icon="inline-end" />}
-            </SelectButton>
-            <SelectContent align="end" alignItemWithTrigger={false} className="min-w-60">
-              <SelectGroup>
-                <SelectLabel>排序方式</SelectLabel>
-                <SelectItem value="modified"><Clock />本地变更<span className="text-xs text-muted-foreground">最近在前</span></SelectItem>
-                <SelectItem value="alphabetical"><ArrowDownAZ />字母顺序<span className="text-xs text-muted-foreground">A → Z</span></SelectItem>
-              </SelectGroup>
-            </SelectContent>
-          </Select>
+          <SkillViewMenu
+            sortOrder={sortOrder}
+            view={view}
+            searching={searching}
+            onSortChange={order => {
+              setSortOrder(order)
+              saveSkillSort(order)
+            }}
+            onViewChange={value => {
+              setView(value)
+              try { localStorage.setItem(VIEW_KEY, value) } catch { /* Session only. */ }
+            }}
+          />
         </div>
       </div>
       {updateNotice && (
@@ -685,7 +672,7 @@ export function App() {
         >
           <div className="flex items-center justify-between gap-3">
             <span>{updateNotice.message}</span>
-            <Button variant="ghost" size="xs" className="h-auto shrink-0 p-0 text-inherit hover:bg-transparent hover:underline" onClick={() => setUpdateNotice(null)}>收起</Button>
+            <Button variant="ghost" size="xs" className="h-auto shrink-0 p-0 text-inherit hover:bg-transparent hover:opacity-75" onClick={() => setUpdateNotice(null)}>收起</Button>
           </div>
         </Alert>
       )}
@@ -710,9 +697,9 @@ export function App() {
         </div>
       )}
 
-      <TabsContent value={view} id="skill-view-panel" className="skill-list flex flex-col">
+      <div className="skill-list flex flex-col">
         {visibleGroups.length > 0 ? (
-          <Table id="skill-results" data-grouped={view === "repository" || undefined} className="min-w-[560px] text-left">
+          <Table id="skill-results" data-grouped={grouped || undefined} className="min-w-[560px] text-left">
             <TableHeader>
               <TableRow className="hover:bg-transparent">
                 <TableHead className="w-[320px] max-w-[350px]">技能名称</TableHead>
@@ -820,7 +807,7 @@ export function App() {
             )}
           </Empty>
         )}
-      </TabsContent>
+      </div>
       {searching && (
         <div id="search-shortcuts" className="search-shortcuts">
           {searchResult && <>
@@ -831,7 +818,7 @@ export function App() {
         </div>
       )}
       {automatic && configured && !aiError && queue.total > 0 && <SummaryBar queue={queue} />}
-    </Tabs>
+    </section>
 
     <Sheet open={Boolean(selectedSkill && activeDirectories)} onOpenChange={(isOpen, event) => {
       if (changingVersion) event.cancel()
@@ -867,6 +854,15 @@ export function App() {
       </SheetContent>
     </Sheet>
 
-    {showSettings && <AiSettings close={() => setShowSettings(false)} changed={applySettings} saved={applySettings} />}
+    {showInstall && <InstallSkillsDialog
+      manage={() => setShowSettings(true)} targetVersion={targetVersion} managing={showSettings}
+      close={() => setShowInstall(false)}
+      installed={handleInstalled}
+    />}
+    {showSettings && <AiSettings startOnAgents={showInstall} agentsSaved={() => {
+      setTargetVersion(v => v + 1)
+      setShowSettings(false)
+      void refresh()
+    }} close={() => setShowSettings(false)} changed={applySettings} saved={applySettings} />}
   </main>
 }

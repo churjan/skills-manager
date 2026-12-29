@@ -1,18 +1,22 @@
 import { useEffect, useState } from "react"
 import { invoke } from "@tauri-apps/api/core"
-import { Globe, Pencil, Plus, Trash2 } from "lucide-react"
+import { Bot, Cpu, Globe, Pencil, Plus, Trash2, X } from "lucide-react"
+import { AgentSettings } from "@/components/AgentSettings"
+import { lastLinks, rememberLinks, refreshAgents, type InstallTarget } from "@/lib/installSkills"
 import { AiModelEditor } from "@/components/AiModelEditor"
 import { providerFor, type SettingsView } from "@/lib/aiModels"
 import { Alert, AlertDescription } from "@/components/ui/alert"
 import { Button } from "@/components/ui/button"
 import { Checkbox } from "@/components/ui/checkbox"
 import { Empty, EmptyDescription } from "@/components/ui/empty"
-import { Dialog, DialogClose, DialogContent, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog"
+import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog"
 import { Field, FieldGroup, FieldLabel } from "@/components/ui/field"
 import { Item, ItemActions, ItemContent, ItemDescription, ItemGroup, ItemMedia, ItemTitle } from "@/components/ui/item"
 import { Select, SelectContent, SelectGroup, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
 
-export function AiSettings({ close, changed, saved }: {
+export function AiSettings({ close, changed, saved, startOnAgents, agentsSaved }: {
+  startOnAgents: boolean
+  agentsSaved: () => void
   close: () => void; changed: (settings: SettingsView) => void; saved: (settings: SettingsView) => void
 }) {
   const [config, setConfig] = useState<SettingsView | null>(null)
@@ -22,6 +26,43 @@ export function AiSettings({ close, changed, saved }: {
   const [removing, setRemoving] = useState("")
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState("")
+  const [agents, showAgents] = useState(startOnAgents)
+  const [targets, setTargets] = useState<InstallTarget[]>()
+  const [dirty, setDirty] = useState(false)
+  const [detecting, setDetecting] = useState(false)
+  const [agentError, setAgentError] = useState("")
+
+  async function detect() {
+    setDetecting(true)
+    setAgentError("")
+    try {
+      const fresh = await invoke<InstallTarget[]>("list_install_targets")
+      setTargets(old => old && dirty ? refreshAgents(old, fresh) : fresh)
+    } catch (reason) { setAgentError(String(reason)) }
+    finally { setDetecting(false) }
+  }
+  useEffect(() => {
+    if (agents && !targets && !detecting && !agentError) void detect()
+  }, [agents, targets, detecting, agentError])
+
+  function editAgents(next: InstallTarget[]) {
+    setTargets(next)
+    setDirty(true)
+    setAgentError("")
+  }
+  async function addDirectory() {
+    if (!targets) return
+    setBusy(true)
+    setAgentError("")
+    try {
+      const picked = await invoke<InstallTarget | null>("pick_agent_directory")
+      if (!picked) return
+      if (targets.some(t => t.label === picked.label)) return setAgentError("这个目录已经添加。")
+      editAgents([...targets, picked])
+      document.querySelector(".mg-agents")?.scrollTo(0, 0)
+    } catch (reason) { setAgentError(String(reason)) }
+    finally { setBusy(false) }
+  }
 
   function load(view: SettingsView) {
     setConfig(view)
@@ -62,10 +103,27 @@ export function AiSettings({ close, changed, saved }: {
     setBusy(true)
     setError("")
     try {
-      const view = await invoke<SettingsView>("save_ai_preferences", { activeModel: active, autoGenerate: automatic })
-      saved(view)
+      if (config && (active !== config.activeModel || automatic !== config.autoGenerate)) {
+        const view = await invoke<SettingsView>("save_ai_preferences", { activeModel: active, autoGenerate: automatic })
+        load(view)
+        saved(view)
+      }
+      if (targets && (dirty || agents)) {
+        try {
+          await invoke("save_agents", {
+            enabled: targets.filter(t => !t.shared && t.enabled).map(t => t.label),
+            custom: targets.filter(t => t.custom).map(t => t.label),
+          })
+          rememberLinks(lastLinks(targets))
+          agentsSaved()
+        } catch (reason) {
+          showAgents(true)
+          setAgentError(String(reason))
+        }
+        return
+      }
       close()
-    } catch (reason) { setError(String(reason)) }
+    } catch (reason) { showAgents(false); setError(String(reason)) }
     finally { setBusy(false) }
   }
 
@@ -81,13 +139,16 @@ export function AiSettings({ close, changed, saved }: {
     if (busy) event.cancel()
     else if (!open) close()
   }}>
-    <DialogContent className="settings-dialog max-h-[calc(100dvh-2rem)] gap-0 overflow-y-auto p-0 sm:max-w-[520px]">
-      <DialogHeader className="px-6 pt-6 pb-4">
-        <DialogTitle className="text-lg leading-6">AI 设置</DialogTitle>
-
-      </DialogHeader>
-
-      <div className="px-6">
+    <DialogContent className="agent-mg" showCloseButton={false}>
+      <header><DialogTitle>设置</DialogTitle>
+        <button aria-label="关闭" disabled={busy} onClick={close}><X size={17}/></button>
+      </header>
+      <nav aria-label="设置分类">
+        <button aria-pressed={!agents} className={!agents ? "active" : ""} disabled={busy} onClick={() => showAgents(false)}><Cpu/>AI 模型</button>
+        <button aria-pressed={agents} className={agents ? "active" : ""} disabled={busy} onClick={() => showAgents(true)}><Bot/>Agent 管理</button>
+      </nav>
+      {agents ? <AgentSettings targets={targets} change={editAgents} detect={detect}
+        detecting={detecting} busy={busy || detecting}/> : <div className="mg-models settings-dialog px-6">
       {config && <div>
         <section aria-labelledby="models-heading" className="pt-6">
           <div className="mb-3 flex items-center justify-between gap-3">
@@ -143,16 +204,19 @@ export function AiSettings({ close, changed, saved }: {
           </Field>
         </FieldGroup>
       </div>}
-      </div>
-      {error && (
+      </div>}
+      {agents && agentError && <p className="mg-error" role="alert">{agentError}</p>}
+      {!agents && error && (
         <Alert variant="destructive" className="mx-[24px] mb-[16px]">
           <AlertDescription className="text-sm">{error}</AlertDescription>
         </Alert>
       )}
-      <DialogFooter className="m-0 flex-row justify-end rounded-none border-border/70 bg-background px-6 py-4">
-        <DialogClose render={<Button variant="outline" disabled={busy} />}>关闭</DialogClose>
-        <Button disabled={!config || busy} onClick={() => void save()}>保存</Button>
-      </DialogFooter>
+      <footer>
+        {agents && <button className="mg-add" disabled={busy || detecting || !targets} onClick={addDirectory}>
+          <Plus size={15}/>添加自定义目录</button>}
+        <button disabled={busy} onClick={close}>取消</button>
+        <button className="mg-save" disabled={busy || detecting || (agents ? !targets : !config)} onClick={save}>保存</button>
+      </footer>
     </DialogContent>
   </Dialog>
 }

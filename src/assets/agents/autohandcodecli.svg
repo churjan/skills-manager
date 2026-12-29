@@ -1,0 +1,11 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="currentColor" fill-rule="evenodd">
+  <title>Autohand Code CLI</title>
+  <circle cx="3" cy="7" r="2.1" fill="none" stroke="currentColor" stroke-width="1.65"/>
+  <circle cx="9" cy="7" r="2.1" fill="none" stroke="currentColor" stroke-width="1.65"/>
+  <circle cx="15" cy="7" r="2.1" fill="none" stroke="currentColor" stroke-width="1.65"/>
+  <circle cx="21" cy="7" r="2.1" fill="none" stroke="currentColor" stroke-width="1.65"/>
+  <circle cx="3" cy="17" r="2.1" fill="none" stroke="currentColor" stroke-width="1.65"/>
+  <circle cx="9" cy="17" r="2.1" fill="none" stroke="currentColor" stroke-width="1.65"/>
+  <circle cx="15" cy="17" r="2.1" fill="none" stroke="currentColor" stroke-width="1.65"/>
+  <circle cx="21" cy="17" r="2.1" fill="none" stroke="currentColor" stroke-width="1.65"/>
+</svg>

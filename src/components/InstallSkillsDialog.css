@@ -1,0 +1,253 @@
+.install-dialog[data-slot] {
+  --install-pad: 24px;
+  width: min(696px, calc(100vw - 38px));
+  max-width: none;
+  max-height: calc(100dvh - 32px);
+  padding: 0;
+  gap: 0;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  font-size: 13px;
+}
+.install-dialog > header, .install-dialog > footer, .install-label, .install-input, .install-source,
+.install-row, .install-row label, .install-target-field, .install-chip, .install-target-option,
+.install-hint, .install-more, .install-parsed, .install-text > span:first-child,
+.install-location { display: flex; align-items: center; }
+.install-dialog > header { padding: 18px var(--install-pad) 7px; gap: 9px; }
+.install-dialog [data-slot="dialog-title"] { font-weight: 600; letter-spacing: -.02em; font-size: 18px; line-height: 26px; flex: 1; }
+.install-icon { display: grid; place-items: center; color: #545454; width: 28px; height: 28px; border-radius: 6px; margin-right: -5px; }
+.install-dialog > header > button:first-child { margin: 0 0 0 -5px; }
+.install-icon:hover, .install-more:hover { background: var(--canvas-soft-2); color: var(--color-foreground); }
+.install-tabs[data-slot] { flex-direction: column; gap: 0; min-height: 0; }
+.install-tabs[hidden] { display: none; }
+.install-nav[data-slot] {
+  gap: 26px;
+  height: 43px;
+  width: 100%;
+  flex-shrink: 0;
+  justify-content: flex-start;
+  border-bottom: 1px solid var(--divider);
+  padding: 0 var(--install-pad);
+}
+.install-nav[data-slot] [data-slot="tabs-trigger"] {
+  color: #666;
+  gap: 7px;
+  flex: none;
+  height: 100%;
+  padding-inline: 1px;
+  font-size: 13.5px;
+  border: 0;
+  border-radius: 0;
+}
+.install-nav[data-slot] [data-slot="tabs-trigger"][data-active] { color: var(--color-foreground); font-weight: 600; }
+.install-nav[data-slot] [data-slot="tabs-trigger"][data-active]::after {
+  content: "";
+  position: absolute;
+  inset: auto 0 -1px;
+  background: var(--color-foreground);
+  height: 2px;
+  opacity: 1;
+}
+.install-nav[data-slot] [data-slot="tabs-trigger"] :is(svg, img) { width: 16px; height: 16px; stroke-width: 1.8; }
+.install-nav [data-slot="tabs-trigger"]:not([data-active]) img { opacity: .64; }
+.install-body[data-slot] {
+  display: flex;
+  flex-direction: column;
+  padding: 20px var(--install-pad) 22px;
+  overflow-y: auto;
+  scrollbar-width: thin;
+  font-size: 13px;
+}
+/* Let the results take the remaining space when selected destinations wrap. */
+.install-body > :not(.install-list, .install-drop, .install-empty) { flex-shrink: 0; }
+.install-source { gap: 10px; }
+.install-input {
+  border: 1px solid #dedede;
+  border-radius: 7px;
+  gap: 9px;
+  flex: 1;
+  min-width: 0;
+  padding: 0 12px;
+  height: 38px;
+  box-shadow: 0 1px 2px #00000005;
+}
+.install-input img { width: 17px; height: 17px; }
+.install-input input { flex: 1; min-width: 0; outline: 0; font-size: 13.5px; color: #242424; }
+.install-input:focus-within { border-color: #888; }
+.install-parsed { font-size: 12px; color: var(--color-skill-update-foreground); gap: 5px; flex-shrink: 0; }
+.install-source > button[data-slot] {
+  font-size: 13px;
+  min-width: 104px;
+  max-width: 180px;
+  gap: 8px;
+  height: 38px;
+  border-color: #dedede;
+  padding: 0 12px;
+}
+.install-branch[data-slot] svg { width: 15px; height: 15px; }
+.install-label { height: 22px; margin: 18px 0 9px; gap: 8px; }
+.install-label strong { font-weight: 550; }
+.install-label > span { color: #626262; font-size: 12px; font-variant-numeric: tabular-nums; background: #f4f4f4; min-width: 20px; padding: 0 5px; text-align: center; line-height: 19px; border-radius: 6px; }
+.install-label small { color: var(--color-muted-foreground); font-size: 12px; }
+.install-label button { margin-left: auto; color: #555; font-size: 12.5px; }
+.install-label button:enabled:hover { color: var(--color-foreground); }
+.install-list { border-radius: 8px; border: 1px solid #e6e6e6; min-height: 70px; max-height: 274px; overflow: auto; scrollbar-width: thin; }
+.install-row { gap: 5px; padding: 0 10px 0 16px; min-height: 68px; }
+.install-row + .install-row { border-top: 1px solid #eee; }
+.install-row label { flex: 1; align-self: stretch; gap: 13px; cursor: pointer; min-width: 0; }
+.install-row:hover { background: var(--canvas-soft); }
+.install-text { min-width: 0; display: flex; flex-direction: column; gap: 3px; }
+.install-text > span:first-child { gap: 9px; line-height: 21px; }
+.install-text b, .install-repo, .install-text > span:last-child, .install-hint > span:last-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.install-text b { font-size: 14.5px; font-weight: 500; letter-spacing: -.01em; }
+.install-repo { color: #767676; font-size: 12px; border-left: 1px solid #ddd; line-height: 14px; padding-left: 9px; }
+.install-text > span:last-child { font-size: 12.5px; color: #666; line-height: 20px; }
+.install-dialog [data-slot="checkbox"] { width: 16px; height: 16px; border-radius: 4px; }
+.install-dialog [data-slot="checkbox"]:not([data-checked]) { border-color: #c6c6c6; background: white; box-shadow: 0 1px 1px #00000006; }
+.install-dialog [data-slot="checkbox"] svg { width: 13px; height: 13px; stroke-width: 2.5; }
+.install-row[data-blocked="true"] [data-slot="checkbox"][data-disabled] { background: #f2f2f2; border-color: #ddd; }
+.install-row[data-blocked="true"] label { cursor: default; }
+.install-row[data-blocked="true"] b, .install-row[data-blocked="true"] .install-text > span:last-child { color: #858585; }
+.install-badge { background: #f2f2f2; color: #666; font-size: 11px; font-weight: 450; line-height: 19px; padding: 0 7px; border-radius: 5px; flex-shrink: 0; }
+.install-more { height: 28px; color: #666; gap: 3px; font-size: 12px; flex-shrink: 0; border-radius: 5px; padding: 0 6px; }
+.install-more svg { color: #888; }
+.install-avatar { height: 34px; width: 34px; display: grid; place-items: center; border: 1px solid #e9e9e9; border-radius: 7px; flex-shrink: 0; }
+.install-avatar [data-slot="avatar"] { width: 21px; height: 21px; }
+.install-targets {
+  display: grid;
+  grid-template-columns: 74px minmax(0, 1fr);
+  align-items: center;
+  row-gap: 8px;
+  margin-top: 20px;
+  color: #292929;
+}
+.install-targets p { grid-column: 2; color: #737373; font-size: 12px; line-height: 18px; }
+.install-target-field { position: relative; flex-wrap: wrap; min-height: 40px; gap: 6px; padding: 7px 33px 7px 7px; }
+.install-target-empty { line-height: 40px; }
+.install-target-trigger {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  padding-right: 9px;
+  border: 1px solid #d9d9d9;
+  border-radius: 8px;
+  color: #666;
+  box-shadow: 0 1px 2px #00000007;
+}
+.install-target-trigger:hover { border-color: #909090; }
+.install-target-trigger > span { margin-right: auto; padding-left: 12px; }
+.install-target-trigger:is(:focus-visible, [data-popup-open]) {
+  border-color: #777;
+  box-shadow: 0 0 0 2px #0000000c;
+  outline: none;
+}
+.install-target-trigger[data-popup-open] svg { transform: rotate(180deg); }
+.install-target-trigger:disabled, .install-target-trigger:disabled ~ .install-chip { opacity: .65; }
+/* The full-size trigger and remove buttons are siblings, so each is keyboard accessible. */
+.install-chip {
+  position: relative;
+  pointer-events: none;
+  height: 26px;
+  max-width: 100%;
+  gap: 6px;
+  padding: 0 6px 0 9px;
+  font-size: 12.5px;
+  font-weight: 470;
+  white-space: nowrap;
+  border-radius: 5px;
+  background: #f1f1f1;
+}
+.install-chip[data-shared="true"] { background: #f4f4f4; padding-right: 8px; }
+.install-chip > span { overflow: hidden; text-overflow: ellipsis; }
+.install-chip > :not(span), .install-target-option > :is(svg, img) { flex-shrink: 0; }
+.install-chip img { width: 15px; height: 15px; }
+.install-chip > svg:last-child { color: #808080; }
+.install-chip button { pointer-events: auto; display: grid; place-items: center; width: 16px; height: 16px; border-radius: 3px; color: #555; }
+.install-chip button:is(:hover, :focus-visible) { background: #ddd; color: var(--color-foreground); }
+.install-target-menu[data-slot] {
+  display: flex;
+  flex-direction: column;
+  max-height: min(370px, var(--available-height));
+  overflow: hidden;
+  padding: 5px;
+  border-radius: 9px;
+  box-shadow: var(--shadow-level-5);
+}
+.install-target-menu [role="listbox"] { min-height: 0; overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin; }
+.install-target-menu [data-slot^="select-scroll-"] { display: none; }
+.install-target-option {
+  height: 33px;
+  gap: 8px;
+  padding: 0 11px;
+  border-radius: 5px;
+  color: #1c1c1c;
+  font-size: 13px;
+  font-weight: 470;
+  white-space: nowrap;
+  user-select: none;
+  cursor: pointer;
+  outline: none;
+}
+.install-target-option[data-highlighted]:not([data-disabled]) { background: var(--canvas-soft-2); }
+.install-target-option[data-disabled] { cursor: default; }
+.install-target-option[data-shared="true"]:has(.install-shared-readers) {
+  height: auto; min-height: 54px; flex-wrap: wrap; row-gap: 2px; padding-block: 7px;
+}
+.install-shared-readers {
+  flex: 0 0 100%; padding-left: 48px; font-size: 12px; line-height: 18px; color: #737373;
+  white-space: normal; overflow-wrap: anywhere; font-weight: 400;
+}
+.install-target-option[data-shared="true"]:not(:last-child) { position: relative; margin-bottom: 9px; }
+.install-target-option[data-shared="true"]:not(:last-child)::after { content: ""; position: absolute; inset: auto 6px -5px; height: 1px; background: var(--divider); }
+.install-target-option img { width: 16px; height: 16px; }
+.install-target-option code { margin-left: auto; max-width: 60%; font: 12px var(--font-mono); color: #737373; overflow: hidden; text-overflow: ellipsis; }
+.install-target-check {
+  display: grid;
+  place-items: center;
+  width: 16px;
+  height: 16px;
+  flex-shrink: 0;
+  margin-right: 3px;
+  border-radius: 4px;
+  border: 1px solid #c6c6c6;
+  box-shadow: 0 1px 1px #00000006;
+}
+.install-target-option[data-selected] .install-target-check { background: #1b1b1b; border-color: #1b1b1b; color: white; }
+.install-target-option[data-disabled] .install-target-check { background: #eaeaea; border-color: #dedede; color: #777; }
+.install-dialog > footer { border-top: 1px solid var(--divider); gap: 9px; padding: 15px var(--install-pad) 16px; justify-content: flex-end; }
+.install-dialog > footer button, .install-drop button { height: 36px; min-width: 66px; font-size: 13px; padding: 0 16px; gap: 7px; }
+.install-dialog > footer button svg, .install-drop button svg { width: 15px; height: 15px; }
+.install-hint { margin-right: auto; min-width: 0; gap: 7px; font-size: 12.5px; color: #666; }
+.install-hint [data-slot="avatar"] { width: 15px; height: 15px; }
+.install-location { font-size: 13px; gap: 6px; color: #777; overflow-wrap: anywhere; }
+.install-location svg { flex-shrink: 0; }
+.install-preview { padding: 12px var(--install-pad) 24px; overflow: auto; }
+.install-preview > h3 { margin: 10px 0 16px; font-size: 19px; font-weight: 600; overflow-wrap: anywhere; }
+.install-preview .markdown { padding: 0; }
+.install-preview details { margin-bottom: 10px; font-size: 13px; color: var(--color-muted-foreground); }
+.install-preview summary { cursor: pointer; }
+.install-preview details pre { white-space: pre-wrap; }
+.install-error[data-slot] { margin: 0 var(--install-pad) 12px; width: auto; max-height: 110px; overflow: auto; overflow-wrap: anywhere; }
+.install-drop, .install-empty, .install-dragging {
+  height: 276px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-direction: column;
+  color: #666;
+}
+.install-drop, .install-empty { min-height: 160px; }
+.install-drop { border: 1px dashed #c7c7c7; border-radius: 9px; background: #fcfcfc; }
+.install-drop h3 { color: #252525; margin: 14px 0 6px; font-size: 16px; font-weight: 550; }
+.install-drop div { display: flex; gap: 10px; margin-top: 22px; }
+.install-empty { gap: 10px; text-align: center; overflow-wrap: anywhere; }
+.install-empty > span { color: var(--color-warning-foreground); max-height: 200px; overflow-y: auto; }
+.install-dragging { position: absolute; inset: 10px; height: auto; gap: 12px; background: #fffffff5; border-radius: 9px; border: 2px dashed var(--color-ring); }
+@media (max-height: 720px) {
+  .install-body[data-slot] { padding-block: 12px; }
+  .install-label { margin: 12px 0 7px; }
+  .install-targets { margin-top: 12px; row-gap: 5px; }
+}

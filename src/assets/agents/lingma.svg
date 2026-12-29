@@ -1,0 +1,16 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="currentColor" fill-rule="evenodd">
+  <title>Lingma</title>
+  <g transform="rotate(0 12 12)">
+  <path d="M8.4.4h4L14 3h6.2l1.9 3.4H8.7l1.6-2.9L8.4.4Z"/>
+  <path fill="none" stroke="currentColor" stroke-width="1.15" stroke-linecap="round" stroke-linejoin="round" d="M8.8 1 5.7 6.2M21.3 6.2l-1.8 3.2h-3.6"/>
+  </g>
+  <g transform="rotate(120 12 12)">
+  <path d="M8.4.4h4L14 3h6.2l1.9 3.4H8.7l1.6-2.9L8.4.4Z"/>
+  <path fill="none" stroke="currentColor" stroke-width="1.15" stroke-linecap="round" stroke-linejoin="round" d="M8.8 1 5.7 6.2M21.3 6.2l-1.8 3.2h-3.6"/>
+  </g>
+  <g transform="rotate(240 12 12)">
+  <path d="M8.4.4h4L14 3h6.2l1.9 3.4H8.7l1.6-2.9L8.4.4Z"/>
+  <path fill="none" stroke="currentColor" stroke-width="1.15" stroke-linecap="round" stroke-linejoin="round" d="M8.8 1 5.7 6.2M21.3 6.2l-1.8 3.2h-3.6"/>
+  </g>
+  <path d="M7.3 9.4h9.4L12 17.5 7.3 9.4Z"/>
+</svg>

@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="currentColor" fill-rule="evenodd">
+  <title>Augment</title>
+  <path fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" d="M10.4 2v2.3M13.6 2v2.3M8 7H5a2 2 0 0 0-2 2v3l-2 1.7 2 1.6V19a2 2 0 0 0 2 2h3M16 7h3a2 2 0 0 1 2 2v3l2 1.7-2 1.6V19a2 2 0 0 1-2 2h-3"/>
+  <circle cx="8" cy="14" r="1.7"/>
+  <circle cx="16" cy="14" r="1.7"/>
+</svg>

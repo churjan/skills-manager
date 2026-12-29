@@ -70,13 +70,13 @@ test("only manually opened repositories contribute nested rows when browsing", (
   checkNavigation(list, [first, third, local])
 })
 
-test("search and filters expand matching groups automatically", () => {
+test("status filters expand matching groups automatically", () => {
   const list = buildSkillList(items, true, new Set(), "modified", true)
   assert.ok(list.rows.filter(row => row.type === "repository").every(row => row.expanded))
   checkNavigation(list, [first, third, second, fourth, local])
 })
 
-test("manually closed search results retain their members but are skipped by keyboard navigation", () => {
+test("manually closed filtered groups retain their members but are skipped by keyboard navigation", () => {
   const list = buildSkillList(items, true, new Set(["org/tools"]), "modified", true)
   assert.equal(list.rows[0].expanded, false)
   assert.deepEqual([...list.rows[0].items], [first, third])
@@ -98,10 +98,15 @@ test("single remaining matches and unknown repositories stay visible as individu
   checkNavigation(list, filtered)
 })
 
-test("flat mode preserves the input order and ignores collapsed repositories", () => {
-  const list = buildSkillList(items, false, new Set(["org/tools"]), "modified")
-  assert.ok(list.rows.every(row => row.type === "skill" && !row.nested))
-  checkNavigation(list, items)
+test("flat search preserves order and leaves browsing and status filter folds intact", () => {
+  for (const filtered of [false, true]) {
+    const folds = new Set(["org/tools"])
+    const list = buildSkillList(items, false, folds, "modified", filtered)
+    assert.ok(list.rows.every(row => row.type === "skill" && !row.nested))
+    checkNavigation(list, items)
+    const restored = buildSkillList(items, true, folds, "modified", filtered)
+    checkNavigation(restored, filtered ? [second, fourth, local] : [first, third, local])
+  }
 })
 
 test("alphabetical order compares short repository names with individual skill names", () => {

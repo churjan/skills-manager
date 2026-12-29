@@ -1,0 +1,53 @@
+.agent-mg[data-slot] { width: min(636px,calc(100vw - 32px)); max-width: none; display: flex; flex-direction: column; gap: 0; max-height: calc(100dvh - 36px); padding: 0; overflow: hidden; font-size: 13px }
+.agent-mg :is(header,nav,footer,.mg-info),.agent-mg :is(header,nav,footer,.mg-agents) button,.mg-agents h3,.mg-manage { display: flex; align-items: center; gap: 7px }
+.agent-mg header { padding: 19px 24px 6px; justify-content: space-between }
+.agent-mg [data-slot=dialog-title] { font-size: 18px; line-height: 26px; letter-spacing: -.02em; font-weight: 600 }
+.agent-mg header button { height: 28px; width: 28px; justify-content: center; margin-right: -5px; color: #555; border-radius: 6px }
+.agent-mg[data-slot] nav { height: 43px; gap: 26px; padding: 0 24px; border-bottom: 1px solid #ebebeb; flex: none }
+.agent-mg nav button { height: 100%; font-size: 13.5px; color: #666; padding: 0 2px }
+.agent-mg nav svg { width: 16px; height: 16px; stroke-width: 1.8 }
+.agent-mg nav button.active { color: #171717; font-weight: 600; box-shadow: 0 2px #171717; height: calc(100% - 1px) }
+.mg-agents { padding: 9px 24px 22px; overflow-y: auto; scrollbar-width: thin }
+.agent-mg .mg-info { padding: 16px 24px 0; gap: 12px; font-size: 12.5px }
+.mg-desc, .mg-empty { color: #737373; font-size: 12px; }
+.mg-empty { margin-top: 16px; }
+.mg-search { display: flex; align-items: center; gap: 8px; flex: 1; min-width: 0; color: #777; padding: 0 10px; height: 31px; border-radius: 6px; border: 1px solid #e7e7e7; }
+.mg-search:focus-within { border-color: #999; }
+.mg-search input { width: 100%; outline: none; color: #222; }
+.mg-info button { color: #333; font-size: 12.5px; border-radius: 6px; padding: 5px 9px; border: 1px solid #e7e7e7; box-shadow: 0 1px 2px #00000006 }
+.mg-agents h3 { font-size: 13px; font-weight: 600; margin: 18px 0 9px; height: 19px }
+.mg-agents h3:first-of-type { margin-top: 12px }
+.mg-agents h3 small { color: #777; font-size: 12px; font-weight: 450 }
+.mg-group { border-radius: 9px; border: 1px solid #e8e8e8; overflow: hidden }
+.agent-mg .mg-entry { width: 100%; height: 41px; padding: 0 14px; gap: 10px; text-align: left; font-weight: 470 }
+.mg-row+.mg-row,.mg-more { border-top: 1px solid #f0f0f0 }
+.mg-entry img,.mg-entry svg { flex-shrink: 0; width: 18px; height: 18px }
+.mg-entry span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
+.mg-entry code { overflow: hidden; text-overflow: ellipsis; max-width: 62%; margin-left: auto; margin-right: 12px; color: #737373; font: 12px var(--font-mono); white-space: nowrap }
+.mg-entry i { display: flex; align-items: center; flex: none; width: 31px; height: 18px; border-radius: 20px; background: #ddd; padding: 2px }
+.mg-entry i:before { display: block; content: ''; border-radius: 50%; width: 14px; height: 14px; background: white; box-shadow: 0 1px 2px #0002; transition: transform .12s }
+.mg-entry[aria-checked=true] i { background: #181818 }
+.mg-entry[aria-checked=true] i:before { transform: translateX(13px) }
+.mg-more { justify-content: center; width: 100%; height: 33px; font-size: 12px; color: #666 }
+.agent-mg footer { height: 68px; padding: 0 24px; gap: 10px; border-top: 1px solid #ebebeb; flex: none }
+.agent-mg footer button:not(.mg-add) { height: 36px; min-width: 66px; justify-content: center; border-radius: 7px; border: 1px solid #e6e6e6; box-shadow: 0 1px 2px #00000006 }
+.agent-mg footer .mg-add { margin-right: auto; padding: 6px 7px; margin-left: -7px; border-radius: 6px }
+.agent-mg :is(header button,.mg-remove,.mg-entry,.mg-more,.mg-info button,footer button:not(.mg-save)):enabled:hover,.mg-manage:hover { background: #f6f6f6 }
+.agent-mg footer button.mg-save { background: #171717; color: white; border-color: #171717 }
+.agent-mg footer .mg-save:enabled:hover { background: #2e2e2e; border-color: #2e2e2e }
+.agent-mg footer .mg-save:disabled { background: #f2f2f2; color: #666; border-color: #e6e6e6; opacity: 1 }
+.install-target-menu[data-slot] .mg-manage { justify-content: flex-start; height: 35px; gap: 10px; font-size: 13px; padding: 0 11px; width: 100%; border-radius: 5px; color: #383838 }
+.mg-menu-footer { flex-shrink: 0; border-top: 1px solid #ebebeb; margin-top: 5px; padding-top: 5px; }
+.mg-manage svg:last-child { margin-left: auto; color: #888 }
+@media(max-width: 525px) { .mg-entry code { display: none }.mg-entry i { margin-left: auto }.mg-info span { max-width: 65% } }
+
+
+.mg-row { display: flex; align-items: center; }
+.mg-entry { min-width: 0; }
+.mg-entry i { flex-shrink: 0; }
+.mg-remove { padding: 8px; margin-right: 5px; border-radius: 6px; color: #555; }
+.agent-mg button:disabled { opacity: .55; }
+.mg-info button { flex-shrink: 0; display: flex; align-items: center; gap: 7px; }
+.agent-mg .mg-error { margin: 8px 24px; overflow-wrap: anywhere; color: #a33; }
+.agent-mg .mg-models { min-height: 0; overflow-y: auto; }
+.agent-mg footer { justify-content: flex-end; }

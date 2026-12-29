@@ -1,0 +1,27 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="currentColor" fill-rule="evenodd">
+  <title>Droid</title>
+  <g transform="rotate(0 12 12)">
+  <path fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" d="M12 12 8.6 2.8Q8 1 9.7 1.3q3.7.5 6.5 3.1"/>
+  </g>
+  <g transform="rotate(45 12 12)">
+  <path fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" d="M12 12 8.6 2.8Q8 1 9.7 1.3q3.7.5 6.5 3.1"/>
+  </g>
+  <g transform="rotate(90 12 12)">
+  <path fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" d="M12 12 8.6 2.8Q8 1 9.7 1.3q3.7.5 6.5 3.1"/>
+  </g>
+  <g transform="rotate(135 12 12)">
+  <path fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" d="M12 12 8.6 2.8Q8 1 9.7 1.3q3.7.5 6.5 3.1"/>
+  </g>
+  <g transform="rotate(180 12 12)">
+  <path fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" d="M12 12 8.6 2.8Q8 1 9.7 1.3q3.7.5 6.5 3.1"/>
+  </g>
+  <g transform="rotate(225 12 12)">
+  <path fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" d="M12 12 8.6 2.8Q8 1 9.7 1.3q3.7.5 6.5 3.1"/>
+  </g>
+  <g transform="rotate(270 12 12)">
+  <path fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" d="M12 12 8.6 2.8Q8 1 9.7 1.3q3.7.5 6.5 3.1"/>
+  </g>
+  <g transform="rotate(315 12 12)">
+  <path fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" d="M12 12 8.6 2.8Q8 1 9.7 1.3q3.7.5 6.5 3.1"/>
+  </g>
+</svg>
